@@ -208,6 +208,7 @@
   .tree-svg-title{fill:var(--fg);font:600 12px var(--sans);}
   .tree-svg-meta{fill:var(--dim);font:11px var(--mono);}
   .timer-launcher{display:inline-flex;align-items:center;gap:6px;max-width:100%;margin:8px 0;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:var(--surface-2);color:var(--dim);font:11px var(--mono);cursor:pointer;}
+  .project-actions-btn.timer-launcher{margin:0;}
   .timer-launcher:hover,.timer-launcher.active{border-color:var(--cyan);color:var(--cyan);}
   .timer-popup{position:fixed;right:28px;bottom:28px;width:min(360px,calc(100vw - 32px));padding:14px;background:var(--surface);border:1px solid var(--cyan);border-radius:10px;box-shadow:0 18px 48px rgba(0,0,0,.42);z-index:80;}
   .timer-popup h3{margin:0 0 10px;font-size:13px;}
@@ -452,9 +453,6 @@
           <span>Sessão ativa</span>
         {% endif %}
       </div>
-      {% if user or debug %}
-      <button class="timer-launcher" id="btnGlobalTimer" type="button" title="Abrir cronômetro">⏱ <span id="globalTimerLabel">Cronômetro</span></button>
-      {% endif %}
       <div style="display:flex;gap:6px;align-items:center;">
         {% if debug and is_admin %}
         <span style="font:700 12px var(--mono);color:var(--cyan);background:rgba(61,219,217,.12);padding:2px 6px;border-radius:4px;">ADMIN</span>
@@ -487,6 +485,9 @@
               <svg class="svg-icon" width="13" height="13" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
               <span id="btnEditContextLabel">Configurar</span>
             </button>
+            {% endif %}
+            {% if user or debug %}
+            <button class="project-actions-btn timer-launcher" id="btnGlobalTimer" type="button" title="Abrir cronômetro">⏱ <span id="globalTimerLabel">Cronômetro</span></button>
             {% endif %}
             {% if user %}
             <button class="project-actions-btn notification-trigger" id="btnNotifications" title="Notificações" aria-expanded="false">
