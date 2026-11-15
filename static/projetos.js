@@ -274,12 +274,21 @@ function alternarEspacoSidebar(chave) {
 function renderProjectHeader() {
   const p = currentProject();
   const breadcrumbs = $('topbarBreadcrumbs');
+  const taskButtons = ['btnTopNewTask', 'btnListNewTask', 'btnCalendarNewTask'];
   if (!p) {
     $('currentContextTitle').textContent = 'Selecione um projeto';
     breadcrumbs.textContent = '';
     breadcrumbs.hidden = true;
+    taskButtons.forEach(id => {
+      const button = $(id);
+      if (button) button.hidden = true;
+    });
     return;
   }
+  taskButtons.forEach(id => {
+    const button = $(id);
+    if (button) button.hidden = false;
+  });
   const sp = p.space_id ? spaceById(p.space_id) : null;
   $('currentContextTitle').textContent = p.name;
   const label = $('btnEditContextLabel');
@@ -2095,6 +2104,7 @@ function bindEvents() {
       if (id !== currentProjectId) {
         currentProjectId = id;
         ULTIMO_PROJETO_CARREGADO = null;
+        SELECTED_TASK_IDS.clear();
         renderSpacesSidebar();
         carregarProjeto();
       }
@@ -2114,7 +2124,8 @@ function bindEvents() {
     }
   });
 
-  $('btnEditContext').addEventListener('click', openEditProjectModal);
+  const btnEditContext = $('btnEditContext');
+  if (btnEditContext) btnEditContext.addEventListener('click', openEditProjectModal);
   const btnNewProject = $('btnNewProject');
   if (btnNewProject) {
     btnNewProject.addEventListener('click', () => openCreateProjectModal(null));
