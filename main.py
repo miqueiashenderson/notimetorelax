@@ -2536,3 +2536,17 @@ async def api_save_filter(request: Request, slug: str):
     if not filtro:
         return JSONResponse({"erro": "Informe um nome e faça login para salvar filtros."}, status_code=400)
     return JSONResponse(filtro)
+
+
+@app.delete("/api/workspace/{slug}/filters/{filter_id}")
+async def api_delete_filter(request: Request, slug: str, filter_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    resposta = err
+    if not resposta:
+        user_id = _current_user_id(request)
+        apagado = projects_db.delete_saved_filter(filter_id, ws.id, user_id)
+        if not apagado:
+            resposta = JSONResponse({"erro": "Filtro não encontrado."}, status_code=404)
+        else:
+            resposta = JSONResponse({"ok": True})
+    return resposta

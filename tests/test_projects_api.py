@@ -451,6 +451,67 @@ class TestEscalaEMetricas:
         assert "task.created" in acoes
 
 
+class TestFiltrosENotificacoes:
+    def test_salva_lista_e_apaga_filtro_do_usuario(self, client, workspace, members):
+        _login(client, "sub-filter", "filtro@exemplo.com", "Filtro")
+        base_url = f"/api/workspace/{workspace.slug}/filters"
+        criado = client.post(
+            base_url,
+            json={
+                "name": "Minhas urgentes",
+                "query": {"priority": "urgente", "search": "motor"},
+            },
+        )
+        assert criado.status_code == 200
+        filtro = criado.json()
+        assert filtro["name"] == "Minhas urgentes"
+        assert filtro["query"]["priority"] == "urgente"
+
+        lista = client.get(base_url)
+        assert lista.status_code == 200
+        assert [item["name"] for item in lista.json()] == ["Minhas urgentes"]
+
+        apagado = client.delete(f"{base_url}/{filtro['id']}")
+        assert apagado.status_code == 200
+        assert client.get(base_url).json() == []
+
+    def test_filtro_nao_pode_ser_apagado_por_outro_usuario(self, client, workspace, members):
+        _login(client, "sub-filter-owner", "owner-filter@exemplo.com", "Dono")
+        base_url = f"/api/workspace/{workspace.slug}/filters"
+        filtro = client.post(base_url, json={"name": "Privado", "query": {}}).json()
+        _login(client, "sub-filter-other", "other-filter@exemplo.com", "Outro")
+        resposta = client.delete(f"{base_url}/{filtro['id']}")
+        assert resposta.status_code == 404
+
+    def test_notificacoes_sao_privadas_e_podem_ser_marcadas(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        usuario = _login(client, "sub-notification", "notification@exemplo.com", "Notificação")
+        tarefa = _criar_tarefa(client, workspace.slug, projeto["id"], title="Aviso").json()
+        tarefa_id = tarefa["id"]
+        from database import get_engine
+        from models_projects import Notification
+        from sqlalchemy.orm import Session as Sess
+
+        with Sess(get_engine()) as sess:
+            sess.add(Notification(
+                workspace_id=workspace.id,
+                user_id=usuario.id,
+                type="info",
+                payload=json.dumps({"task_id": tarefa_id, "message": "Veja esta tarefa."}),
+            ))
+            sess.commit()
+
+        notificacoes = client.get(f"/api/workspace/{workspace.slug}/notifications")
+        assert notificacoes.status_code == 200
+        item = notificacoes.json()[0]
+        assert item["payload"]["task_id"] == tarefa_id
+        marcada = client.post(
+            f"/api/workspace/{workspace.slug}/notifications/{item['id']}/read"
+        )
+        assert marcada.status_code == 200
+        assert client.get(f"/api/workspace/{workspace.slug}/notifications").json()[0]["read"] is True
+
+
 class TestPermissoes:
     def test_nao_admin_nao_cria_projeto(self, client, workspace, members):
         _login(client, "sub-1", "comum@exemplo.com", "Comum")

@@ -147,6 +147,23 @@
   .filter-panel[hidden]{display:none;}
   .filter-count{font:700 12px var(--mono);color:var(--cyan);margin-left:2px;}
   .toolbar-hint{font:12px var(--mono);color:var(--dim);white-space:nowrap;}
+  .notification-trigger{position:relative;}
+  .notification-trigger #notificationCount{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;border-radius:10px;background:var(--red);color:#fff;font:700 11px var(--mono);}
+  .notification-panel{position:fixed;top:72px;right:24px;width:min(380px,calc(100vw - 32px));max-height:70vh;overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:0 12px 40px rgba(0,0,0,.35);z-index:60;}
+  .notification-panel-head{display:flex;align-items:center;justify-content:space-between;padding:10px 12px;border-bottom:1px solid var(--line);font-size:13px;}
+  .notification-list{display:flex;flex-direction:column;}
+  .notification-item{padding:10px 12px;border:0;border-bottom:1px solid var(--line-subtle);background:transparent;color:var(--fg);text-align:left;cursor:pointer;font:12px var(--sans);}
+  .notification-item:hover{background:var(--surface-2);}
+  .notification-item.unread{border-left:3px solid var(--cyan);padding-left:9px;}
+  .notification-item small{display:block;color:var(--dim);margin-top:4px;font:11px var(--mono);}
+  .task-list{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:8px;overflow:auto;background:var(--surface);}
+  .task-list-head,.task-list-row{display:grid;grid-template-columns:minmax(220px,2fr) minmax(120px,1fr) minmax(120px,1fr) 90px 100px;align-items:center;gap:10px;padding:10px 12px;min-width:680px;}
+  .task-list-head{background:var(--surface-2);color:var(--dim);font:700 11px var(--mono);text-transform:uppercase;letter-spacing:.04em;}
+  .task-list-row{border-top:1px solid var(--line-subtle);font-size:12px;}
+  .task-list-row:hover{background:var(--surface-2);}
+  .task-list-title{border:0;background:none;color:var(--fg);text-align:left;cursor:pointer;font:500 12.5px var(--sans);padding:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .task-list-title:hover{color:var(--cyan);}
+  .task-list-muted{color:var(--dim);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
   @media (min-width:1200px){
     #btnToggleFilters{display:none;}
     .filter-panel{display:flex !important;}
@@ -391,12 +408,18 @@
               <svg class="svg-icon" width="13" height="13" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
               <span id="btnEditContextLabel">Configurar</span>
             </button>
+            {% if user %}
+            <button class="project-actions-btn notification-trigger" id="btnNotifications" title="Notificações" aria-expanded="false">
+              <span aria-hidden="true">🔔</span><span id="notificationCount" hidden></span>
+            </button>
+            {% endif %}
           </div>
         </div>
       </div>
 
       <div class="tabs" role="tablist">
         <button class="tab active" data-view="board" role="tab">Board</button>
+        <button class="tab" data-view="list" role="tab">Lista</button>
         <button class="tab" data-view="backlog" role="tab">Backlog</button>
         <button class="tab" data-view="sprints" role="tab">Sprints</button>
         <button class="tab" data-view="metrics" role="tab">Métricas</button>
@@ -424,6 +447,12 @@
         Filtros<span class="filter-count" id="filterCount" hidden></span>
       </button>
       <button class="btn btn-sm btn-ghost" id="filterClear" hidden>Limpar</button>
+      {% if user %}
+      <select id="savedFilters" aria-label="Filtros salvos" title="Aplicar filtro salvo">
+        <option value="">Filtros salvos</option>
+      </select>
+      <button class="btn btn-sm btn-ghost" id="btnSaveFilter" title="Salvar os filtros atuais">Salvar filtro</button>
+      {% endif %}
       <span class="toolbar-hint" title="Atalhos de teclado">N nova · / busca · Esc fecha</span>
       <span class="spacer"></span>
     </div>
@@ -438,6 +467,10 @@
       </select>
       <select id="filterSprint" aria-label="Filtrar por sprint"><option value="">Sprint (Todas)</option><option value="none">Sem sprint</option></select>
       <select id="filterLabel" aria-label="Filtrar por label"><option value="">Label (Todas)</option></select>
+      {% if user %}
+      <input id="filterName" placeholder="Nome do filtro" aria-label="Nome do filtro" hidden maxlength="80">
+      <button class="btn btn-sm" id="btnConfirmSaveFilter" hidden>Confirmar</button>
+      {% endif %}
     </div>
 
     <!-- Conteúdo da Visão -->
@@ -470,6 +503,17 @@
         <div class="backlog-list" id="backlog"></div>
       </section>
 
+      <section id="view-list" hidden>
+        <div class="view-head">
+          <div>
+            <h2>Lista de tarefas</h2>
+            <p class="view-sub">Veja prazos, responsáveis e prioridades em uma única visão.</p>
+          </div>
+          <button class="btn btn-primary btn-sm" id="btnListNewTask">+ Nova tarefa</button>
+        </div>
+        <div id="taskList" class="task-list"></div>
+      </section>
+
       <section id="view-sprints" hidden>
         <div style="background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:14px;">
           <h3 style="margin:0 0 10px;font-size:13.5px;">Nova sprint</h3>
@@ -496,6 +540,18 @@
     </div>
   </main>
 </div>
+
+{% if user %}
+<div class="notification-panel" id="notificationPanel" hidden>
+  <div class="notification-panel-head">
+    <strong>Notificações</strong>
+    <button class="icon-btn" id="btnCloseNotifications" aria-label="Fechar notificações">×</button>
+  </div>
+  <div id="notificationList" class="notification-list">
+    <div class="empty">Carregando notificações...</div>
+  </div>
+</div>
+{% endif %}
 
 <!-- Modal de Tarefa -->
 <div class="overlay" id="taskOverlay" hidden>

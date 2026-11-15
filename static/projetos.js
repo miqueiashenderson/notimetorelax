@@ -54,6 +54,8 @@ let SPRINTS = [];
 let METRICS = null;
 let ACTIVITY = [];
 let FILTERS = { search: '', assignee: '', label: '', sprint: '', priority: '' };
+let SAVED_FILTERS = [];
+let NOTIFICATIONS = [];
 let TASK_EDIT = null;
 let TASK_CACHE = {};
 let draggedTaskId = null;
@@ -504,6 +506,123 @@ function limparFiltros() {
   carregarProjeto();
 }
 
+function atualizarFiltroSalvoUI() {
+  const select = $('savedFilters');
+  if (!select) return;
+  let html = '<option value="">Filtros salvos</option>';
+  html += SAVED_FILTERS.map(filtro => '<option value="' + filtro.id + '">' + esc(filtro.name) + '</option>').join('');
+  select.innerHTML = html;
+}
+
+async function carregarFiltrosSalvos() {
+  if (!USER) return;
+  const r = await api(base() + '/filters');
+  if (r.ok && Array.isArray(r.data)) {
+    SAVED_FILTERS = r.data;
+    atualizarFiltroSalvoUI();
+  }
+}
+
+function aplicarFiltroSalvo(id) {
+  const filtro = SAVED_FILTERS.find(item => item.id === Number(id));
+  if (!filtro) return;
+  const query = filtro.query || {};
+  FILTERS = {
+    search: query.search || '',
+    assignee: query.assignee || '',
+    label: query.label || '',
+    sprint: query.sprint || '',
+    priority: query.priority || '',
+  };
+  const campos = {
+    filterSearch: FILTERS.search,
+    filterAssignee: FILTERS.assignee,
+    filterLabel: FILTERS.label,
+    filterSprint: FILTERS.sprint,
+    filterPriority: FILTERS.priority,
+  };
+  Object.keys(campos).forEach(chave => {
+    const campo = $(chave);
+    if (campo) campo.value = campos[chave];
+  });
+  atualizarFiltrosUI();
+  carregarProjeto();
+}
+
+function iniciarSalvarFiltro() {
+  const input = $('filterName');
+  const confirmar = $('btnConfirmSaveFilter');
+  if (input && confirmar) {
+    input.hidden = false;
+    confirmar.hidden = false;
+    input.value = '';
+    input.focus();
+  }
+}
+
+async function salvarFiltroAtual() {
+  const input = $('filterName');
+  const confirmar = $('btnConfirmSaveFilter');
+  const nome = input ? input.value.trim() : '';
+  if (!nome) {
+    toast('Informe um nome para o filtro.', true);
+  } else {
+    const r = await api(base() + '/filters', {
+      method: 'POST', headers: JSONHDR,
+      body: JSON.stringify({ name: nome, query: FILTERS }),
+    });
+    if (!r.ok) {
+      toast((r.data && r.data.erro) || 'Falha ao salvar filtro.', true);
+    } else {
+      const existente = SAVED_FILTERS.findIndex(item => item.id === r.data.id);
+      if (existente >= 0) SAVED_FILTERS[existente] = r.data;
+      else SAVED_FILTERS.push(r.data);
+      atualizarFiltroSalvoUI();
+      if (input) input.hidden = true;
+      if (confirmar) confirmar.hidden = true;
+      toast('Filtro salvo.');
+    }
+  }
+}
+
+function renderNotificacoes() {
+  const lista = $('notificationList');
+  const contador = $('notificationCount');
+  if (!lista || !contador) return;
+  const naoLidas = NOTIFICATIONS.filter(item => !item.read).length;
+  contador.textContent = naoLidas ? String(naoLidas) : '';
+  contador.hidden = naoLidas === 0;
+  if (!NOTIFICATIONS.length) {
+    lista.innerHTML = '<div class="empty">Nenhuma notificação.</div>';
+  } else {
+    lista.innerHTML = NOTIFICATIONS.map(item => {
+      const payload = item.payload || {};
+      const mensagem = payload.message || payload.title || 'Atualização em um projeto.';
+      return '<button type="button" class="notification-item' + (item.read ? '' : ' unread') + '" data-notification-id="' + item.id + '" data-task-id="' + (payload.task_id || '') + '">' +
+        esc(mensagem) + '<small>' + fmtDateTime(item.created_at) + '</small></button>';
+    }).join('');
+  }
+}
+
+async function carregarNotificacoes() {
+  if (!USER) return;
+  const r = await api(base() + '/notifications');
+  if (r.ok && Array.isArray(r.data)) {
+    NOTIFICATIONS = r.data;
+    renderNotificacoes();
+  }
+}
+
+async function abrirNotificacao(item) {
+  const r = await api(base() + '/notifications/' + item.id + '/read', { method: 'POST' });
+  if (r.ok) item.read = true;
+  renderNotificacoes();
+  const painel = $('notificationPanel');
+  if (painel) painel.hidden = true;
+  const taskId = item.payload && item.payload.task_id;
+  if (taskId) abrirTarefa(Number(taskId));
+}
+
 function montarQueryFiltros() {
   const qs = new URLSearchParams();
   if (FILTERS.search) qs.set('search', FILTERS.search);
@@ -524,6 +643,7 @@ function montarQueryFiltros() {
 
 function renderVisaoAtual() {
   if (VIEW === 'board') renderBoard();
+  else if (VIEW === 'list') renderTaskList();
   else if (VIEW === 'backlog') renderBacklog();
   else if (VIEW === 'sprints') renderSprints();
   else if (VIEW === 'metrics') carregarMetricas();
@@ -618,7 +738,7 @@ function switchView(view) {
     tab.classList.toggle('active', ativo);
     tab.setAttribute('aria-selected', ativo ? 'true' : 'false');
   });
-  ['board', 'backlog', 'sprints', 'metrics', 'activity'].forEach(v => {
+  ['board', 'list', 'backlog', 'sprints', 'metrics', 'activity'].forEach(v => {
     const el = $('view-' + v);
     if (el) el.hidden = (v !== view);
   });
@@ -890,6 +1010,48 @@ function renderBacklog() {
         );
       }).join('');
     }
+  }
+}
+
+function tarefasDaLista() {
+  const tarefas = [];
+  const colunas = BOARD && BOARD.columns ? BOARD.columns : [];
+  colunas.forEach(coluna => {
+    (coluna.tasks || []).forEach(tarefa => {
+      tarefa._columnName = coluna.name;
+      tarefas.push(tarefa);
+    });
+  });
+  (BACKLOG || []).forEach(tarefa => {
+    tarefa._columnName = 'Backlog';
+    tarefas.push(tarefa);
+  });
+  return tarefas;
+}
+
+function renderTaskList() {
+  const container = $('taskList');
+  if (!container) return;
+  const tarefas = tarefasDaLista();
+  if (!tarefas.length) {
+    container.innerHTML = '<div class="empty"><h3>Nenhuma tarefa encontrada</h3><p>Ajuste os filtros ou crie uma nova tarefa.</p></div>';
+  } else {
+    const linhas = tarefas.map(tarefa => {
+      const prioridade = PRIORITY_META[tarefa.priority] || PRIORITY_META.media;
+      let prazo = '—';
+      if (tarefa.due_date) prazo = fmtDate(tarefa.due_date);
+      if (tarefa.overdue) prazo = 'Atrasada · ' + prazo;
+      let responsavel = 'Sem responsável';
+      if (tarefa.assignee) responsavel = tarefa.assignee.name;
+      return '<div class="task-list-row">' +
+        '<button type="button" class="task-list-title" data-open-task="' + tarefa.id + '" title="' + esc(tarefa.title) + '">' + esc(tarefa.title) + '</button>' +
+        '<span class="task-list-muted">' + esc(tarefa._columnName || '—') + '</span>' +
+        '<span class="task-list-muted">' + esc(responsavel) + '</span>' +
+        '<span class="chip" style="color:' + esc(prioridade.color) + '">' + esc(prioridade.label) + '</span>' +
+        '<span class="task-list-muted' + (tarefa.overdue ? ' overdue' : '') + '">' + esc(prazo) + '</span>' +
+      '</div>';
+    }).join('');
+    container.innerHTML = '<div class="task-list-head"><span>Tarefa</span><span>Status</span><span>Responsável</span><span>Prioridade</span><span>Prazo</span></div>' + linhas;
   }
 }
 
@@ -1818,6 +1980,8 @@ function bindEvents() {
 
   $('btnTopNewTask').addEventListener('click', novaTarefaPrimeiraColuna);
   $('btnBacklogTask').addEventListener('click', () => novaTarefa(null));
+  const listNewTask = $('btnListNewTask');
+  if (listNewTask) listNewTask.addEventListener('click', novaTarefaPrimeiraColuna);
 
   document.querySelectorAll('.tab').forEach(tab => {
     tab.addEventListener('click', () => switchView(tab.dataset.view));
@@ -1828,6 +1992,26 @@ function bindEvents() {
     atualizarFiltrosUI();
   });
   $('filterClear').addEventListener('click', limparFiltros);
+  const savedFilters = $('savedFilters');
+  if (savedFilters) {
+    savedFilters.addEventListener('change', e => {
+      if (e.target.value) aplicarFiltroSalvo(e.target.value);
+    });
+  }
+  const saveFilter = $('btnSaveFilter');
+  if (saveFilter) saveFilter.addEventListener('click', iniciarSalvarFiltro);
+  const confirmSaveFilter = $('btnConfirmSaveFilter');
+  if (confirmSaveFilter) confirmSaveFilter.addEventListener('click', salvarFiltroAtual);
+  const filterName = $('filterName');
+  if (filterName) {
+    filterName.addEventListener('keydown', e => {
+      if (e.key === 'Enter') salvarFiltroAtual();
+      if (e.key === 'Escape') {
+        filterName.hidden = true;
+        if (confirmSaveFilter) confirmSaveFilter.hidden = true;
+      }
+    });
+  }
   $('filterSearch').addEventListener('input', e => {
     FILTERS.search = e.target.value.trim();
     atualizarFiltrosUI();
@@ -1981,6 +2165,14 @@ function bindEvents() {
     }
   });
 
+  const taskList = $('taskList');
+  if (taskList) {
+    taskList.addEventListener('click', e => {
+      const abrir = e.target.closest('[data-open-task]');
+      if (abrir) abrirTarefa(Number(abrir.dataset.openTask));
+    });
+  }
+
   $('btnNewSprint').addEventListener('click', criarSprint);
   $('sprints').addEventListener('click', e => {
     const foco = e.target.closest('[data-focus-sprint]');
@@ -2004,6 +2196,27 @@ function bindEvents() {
   $('taskCancel').addEventListener('click', fecharTarefa);
   $('taskSave').addEventListener('click', salvarTarefa);
   $('taskDelete').addEventListener('click', apagarTarefa);
+
+  const notifications = $('btnNotifications');
+  const notificationPanel = $('notificationPanel');
+  if (notifications && notificationPanel) {
+    notifications.addEventListener('click', () => {
+      notificationPanel.hidden = !notificationPanel.hidden;
+      notifications.setAttribute('aria-expanded', notificationPanel.hidden ? 'false' : 'true');
+      if (!notificationPanel.hidden) carregarNotificacoes();
+    });
+    const closeNotifications = $('btnCloseNotifications');
+    if (closeNotifications) closeNotifications.addEventListener('click', () => {
+      notificationPanel.hidden = true;
+      notifications.setAttribute('aria-expanded', 'false');
+    });
+    $('notificationList').addEventListener('click', e => {
+      const itemElement = e.target.closest('[data-notification-id]');
+      if (!itemElement) return;
+      const item = NOTIFICATIONS.find(notification => notification.id === Number(itemElement.dataset.notificationId));
+      if (item) abrirNotificacao(item);
+    });
+  }
 
   $('taskBody').addEventListener('click', async e => {
     const btnAddDep = e.target.closest('#btnAddDep');
@@ -2045,6 +2258,8 @@ function init() {
   renderProjectHeader();
   atualizarFiltrosUI();
   bindEvents();
+  carregarFiltrosSalvos();
+  carregarNotificacoes();
   if (currentProjectId) {
     carregarProjeto();
   } else {

@@ -2867,3 +2867,18 @@ def save_filter(workspace_id: int, user_id, name: str, query: dict):
         sess.commit()
         sess.refresh(filtro)
         return {"id": filtro.id, "name": filtro.name, "query": query}
+
+
+def delete_saved_filter(filter_id: int, workspace_id: int, user_id) -> bool:
+    """Exclui um filtro salvo pertencente ao usuário e workspace informados."""
+    resultado = False
+    if user_id:
+        with Session(get_engine()) as sess:
+            filtro = sess.query(SavedFilter).filter_by(
+                id=filter_id, workspace_id=workspace_id, user_id=user_id
+            ).first()
+            if filtro:
+                sess.delete(filtro)
+                sess.commit()
+                resultado = True
+    return resultado
