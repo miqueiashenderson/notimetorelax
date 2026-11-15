@@ -16,10 +16,12 @@ Cada membro envia o PDF do seu comprovante, o sistema extrai os horários de aul
 
 ## Uso
 
-1. Acesse a landing page e crie um workspace com o nome da sua equipe.
+1. Acesse a landing page e crie um workspace com o nome da sua equipe (senha opcional).
 2. Compartilhe o link do workspace com os membros.
-3. Cada membro envia o PDF do comprovante de matrícula (SIGAA).
-4. O heatmap e a escala de trabalho são atualizados imediatamente.
+3. Cada membro envia o PDF do comprovante de matrícula (SIGAA) em **Meu comprovante**.
+4. A página **Início** (`/workspace/{slug}/home`) reúne os módulos: Disponibilidade,
+   Escala, Projetos e Meu comprovante. O heatmap e a escala são atualizados
+   imediatamente após o upload.
 
 ## Estrutura do Projeto
 
@@ -27,17 +29,22 @@ Cada membro envia o PDF do seu comprovante, o sistema extrai os horários de aul
 notimetorelax/
 ├── main.py              # Aplicação FastAPI, middlewares, endpoints e rotas de API
 ├── database.py          # Modelos SQLAlchemy (Workspace, Member, Team, ScheduleEntry)
+├── models_projects.py   # Modelos de setores, projetos, tarefas, sprints e métricas
+├── projects_db.py       # Regras de negócio do módulo de projetos
 ├── extractor.py         # Parsing robusto de PDF do comprovante SIGAA
 ├── templates/
+│   ├── base.html        # Layout base (sidebar desktop + bottombar mobile)
 │   ├── landing.html     # Página inicial (criar / acessar workspace)
+│   ├── home.html        # Início com os módulos do workspace
 │   ├── dashboard.html   # Heatmap de disponibilidade
 │   ├── upload.html      # Upload de PDF e pré-visualização
-│   └── escala.html      # Escala de trabalho por equipes (grade interativa)
-├── static/              # Ativos estáticos
+│   ├── escala.html      # Escala de trabalho por equipes (grade interativa)
+│   └── projetos.html    # Kanban, backlog, sprints, métricas e atividade
+├── static/              # Ativos estáticos (base.css, common.js e scripts por página)
 ├── tools/
 │   ├── benchmark.py     # Benchmark automatizado de latência e contagem de queries
 │   └── query_counter.py # Contador de queries SQL via eventos do SQLAlchemy
-├── tests/               # Suíte de testes com pytest (>210 testes)
+├── tests/               # Suíte de testes com pytest (>300 testes)
 ├── vercel.json          # Configuração de build, região e runtime no Vercel
 └── requirements.txt     # Dependências Python do projeto
 ```
@@ -64,7 +71,8 @@ Quando as credenciais Google estão configuradas, o sistema exige login com cont
 
 Na rota `/workspace/{slug}/escala`, o criador e os líderes do workspace organizam as atividades:
 - **Equipes e Líderes:** Grupos criados com integrantes do workspace; o proprietário pode delegar liderança de equipes.
-- **Edição em Grade (Arrastar / Bloco):** Arraste células vazias para alocar blocos de horários ou arraste o marcador `⠿` de uma entrada existente para estendê-la.
+- **Várias equipes no mesmo horário:** cada célula pode receber uma ou mais equipes; no modal de criação, marque todas as equipes que trabalham naquele bloco.
+- **Edição em Grade (Arrastar / Bloco):** Arraste células vazias para alocar blocos de horários ou arraste o marcador `⠿` de uma entrada existente para estendê-la. O botão `+` da célula adiciona outra equipe a um horário já ocupado.
 - **Apagar em Lote:** Modo de apagar (`🗑 Apagar blocos`) permite seleção por arrasto para remoção em massa.
 - **Detecção de Conflitos:** Ao escalar um horário, o sistema sinaliza (⚠) se algum membro da equipe possui aula ou atividade conflitante, permitindo confirmação expressa (`force`).
 
@@ -81,7 +89,7 @@ source venv/bin/activate
 pip install -r requirements.txt pytest
 
 # 3. Rodar os testes
-pytest -q
+DEBUG=1 venv/bin/python -m pytest -q
 
 # 4. Iniciar servidor de desenvolvimento
 DEBUG=1 uvicorn main:app --host 127.0.0.1 --port 8000 --reload

@@ -206,10 +206,11 @@ class TestExtraBusy:
         u2 = get_or_create_user("sub2", "b@x.com")
         m, _ = add_member(workspace.id, "Ana", "CC", [[0, 0]], user_id=u1.id)
         m2, erro = add_member(workspace.id, "Ana", "CC", [[1, 1]], force=True, user_id=u2.id)
-        assert erro is None
-        assert m2.id == m.id
-        assert m2.user_id == u1.id
-        assert m2.get_busy() == [[1, 1]]
+        assert erro is not None
+        assert m2 is None
+        atual = get_member(m.id)
+        assert atual.user_id == u1.id
+        assert atual.get_busy() == [[0, 0]]
 
 
 class TestRemovedBusy:

@@ -250,18 +250,18 @@
 
     <div class="panel">
       <h2>Criar workspace</h2>
-      <form id="createForm" onsubmit="return criarWorkspace(event)">
+      <form id="createForm">
         <label for="nome">Nome da equipe / projeto</label>
         <input type="text" id="nome" placeholder="ex: Minha Equipe" required autocomplete="off">
         <label for="createPassword" style="margin-top:12px;">Senha (opcional — workspace ficará protegido)</label>
-        <input type="text" id="createPassword" placeholder="ex: minha-senha" autocomplete="off">
+        <input type="password" id="createPassword" placeholder="ex: minha-senha" autocomplete="off">
         <button class="btn" type="submit">Criar workspace</button>
       </form>
     </div>
 
     <div class="panel">
       <h2>Acessar workspace existente</h2>
-      <form action="/" method="get" onsubmit="return acessarWorkspace(event)">
+      <form id="accessForm">
         <label for="slug">Link do workspace</label>
         <input type="text" id="slug" placeholder="ex: minha-equipe" autocomplete="off">
         <button class="btn" type="submit">Acessar</button>
@@ -274,68 +274,7 @@
   </footer>
 </div>
 
-<script>
-function slugify(text){
-  return text.toString().toLowerCase().trim()
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^\w\s-]/g, '')
-    .replace(/[\s_-]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-}
-
-async function criarWorkspace(e){
-  e.preventDefault();
-  const nome = document.getElementById('nome').value.trim();
-  if(!nome) return false;
-  const baseSlug = slugify(nome);
-  const password = document.getElementById('createPassword').value.trim();
-
-  try {
-    const check = await fetch('/api/workspace/' + encodeURIComponent(baseSlug) + '/exists');
-    const checkData = await check.json();
-    if (checkData.exists) {
-      const msg = `O workspace "${checkData.name}" já existe!\n\nDeseja ACESSAR o workspace existente?\n(Clique em OK para acessar ou Cancelar para criar outro com sufixo)`;
-      if (confirm(msg)) {
-        window.location.href = '/workspace/' + checkData.slug;
-        return false;
-      }
-    }
-  } catch(err) {}
-
-  const form = new FormData();
-  form.append('name', nome);
-  if(password) form.append('password', password);
-  try{
-    const r = await fetch('/api/workspace', {method:'POST', body:form});
-    const data = await r.json();
-    if(data.erro){ alert(data.erro); return false; }
-    window.location.href = '/workspace/' + data.slug;
-  }catch(err){
-    alert('Erro ao criar workspace.');
-  }
-  return false;
-}
-
-function acessarWorkspace(e){
-  e.preventDefault();
-  let slug = document.getElementById('slug').value.trim();
-  if(!slug) return false;
-  slug = slug.replace(/^.*\/workspace\//, '').replace(/\/+$/, '').trim();
-  slug = slugify(slug);
-  if(!slug) return false;
-  window.location.href = '/workspace/' + slug;
-  return false;
-}
-
-function handleKey(e){
-  if(e.key === 'Enter'){
-    const nome = document.getElementById('nome').value.trim();
-    const slug = document.getElementById('slug').value.trim();
-    if(nome && !slug) criarWorkspace(e);
-    else if(slug) acessarWorkspace(e);
-  }
-}
-document.addEventListener('keydown', handleKey);
-</script>
+<script src="/static/common.js"></script>
+<script src="/static/landing.js"></script>
 </body>
 </html>

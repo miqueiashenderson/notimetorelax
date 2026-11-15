@@ -1,0 +1,620 @@
+{% extends "base.html" %}
+{% block title %}Projetos — {{ workspace.name }}{% endblock %}
+{% block head %}
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+
+  *{box-sizing:border-box;}
+  [hidden]{display:none !important;}
+  body{-webkit-font-smoothing:antialiased;}
+  a{color:var(--cyan);text-decoration:none;}
+
+  /* SVG Icons */
+  .svg-icon{display:inline-block;vertical-align:middle;flex:none;stroke-width:2;stroke:currentColor;fill:none;}
+
+  /* Layout ClickUp */
+  .app-shell{display:flex;gap:16px;height:calc(100vh - 48px);min-height:0;}
+
+  /* Painel secundário (setores e projetos) */
+  .project-sidebar{
+    width:240px;min-width:240px;background:transparent;border:0;border-right:1px solid var(--line-subtle);
+    border-radius:0;overflow:hidden;
+    display:flex;flex-direction:column;user-select:none;z-index:20;transition:transform .2s ease, width .2s ease, min-width .2s ease;
+  }
+  .app-shell.sidebar-collapsed .project-sidebar{
+    width:0;min-width:0;border-right:none;overflow:hidden;
+  }
+  .app-shell.sidebar-hidden .project-sidebar{display:none;}
+  .sidebar-header{padding:4px 10px 12px;border-bottom:1px solid var(--line-subtle);display:flex;align-items:center;justify-content:space-between;}
+  .btn-collapse-sidebar{background:none;border:none;color:var(--dim);cursor:pointer;padding:4px;border-radius:4px;display:inline-flex;align-items:center;}
+  .btn-collapse-sidebar:hover{color:var(--cyan);background:var(--surface-2);}
+  .ws-brand{display:flex;align-items:center;gap:10px;}
+  .ws-avatar{width:32px;height:32px;border-radius:6px;background:var(--cyan);color:#0c1114;font-weight:700;display:flex;align-items:center;justify-content:center;font-size:14px;flex:none;}
+  .ws-meta{overflow:hidden;}
+  .ws-title{font-size:13.5px;font-weight:700;color:var(--fg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .ws-sub{font-size:12px;color:var(--dim);font-family:var(--mono);}
+
+  .sidebar-scroll{flex:1;overflow-y:auto;padding:12px 10px;}
+  .sidebar-section{margin-bottom:18px;}
+  .sidebar-section-title{
+    font:700 12px var(--mono);color:var(--dim);letter-spacing:.08em;text-transform:uppercase;
+    padding:6px 8px;display:flex;align-items:center;justify-content:space-between;
+  }
+  .sidebar-add-btn{background:none;border:none;color:var(--dim);cursor:pointer;font-size:13px;border-radius:4px;padding:2px 6px;display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:40px;}
+  .sidebar-add-btn:hover{background:var(--surface-2);color:var(--cyan);}
+
+  .sidebar-link{
+    display:flex;align-items:center;gap:9px;padding:7px 10px;border-radius:6px;min-height:40px;
+    color:var(--dim);font-size:12.5px;font-weight:500;transition:.12s;cursor:pointer;margin-bottom:2px;
+  }
+  .sidebar-link:hover{background:var(--surface);color:var(--fg);}
+  .sidebar-link.active{background:var(--surface-2);color:var(--cyan);font-weight:600;}
+  .sidebar-link .icon{display:inline-flex;align-items:center;justify-content:center;width:18px;}
+
+  /* Árvore de Espaços e Projetos */
+  .space-item{margin-bottom:6px;}
+  .space-header{
+    display:flex;align-items:center;gap:7px;padding:6px 8px;border-radius:6px;min-height:40px;
+    font-size:12.5px;font-weight:600;color:var(--fg);cursor:pointer;transition:.12s;
+  }
+  .space-header:hover{background:var(--surface);}
+  .space-header.active{background:var(--surface-2);color:var(--cyan);}
+  .space-header .space-name{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .space-caret{display:inline-flex;align-items:center;justify-content:center;color:var(--dim);flex:none;width:14px;}
+  .space-icon{display:inline-flex;align-items:center;justify-content:center;flex:none;}
+  .space-actions{display:inline-flex;align-items:center;gap:2px;flex:none;}
+  .space-actions .sidebar-add-btn{min-width:40px;min-height:40px;}
+  .space-projects{padding-left:14px;display:flex;flex-direction:column;gap:2px;margin-top:2px;}
+  .space-projects[hidden]{display:none;}
+  .space-empty{font-size:12px;color:var(--dim);padding:4px 8px 4px 22px;line-height:1.4;}
+  .space-empty .btn{margin-top:6px;}
+  .project-link{
+    display:flex;align-items:center;gap:7px;padding:5px 8px;border-radius:5px;min-height:40px;width:100%;
+    font:500 12px var(--sans);color:var(--dim);cursor:pointer;transition:.12s;text-align:left;
+    background:none;border:0;
+  }
+  .project-link:hover{background:var(--surface);color:var(--fg);}
+  .project-link.active{background:var(--surface-2);color:var(--cyan);font-weight:600;}
+  .project-link-name{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .project-link-count{font:12px var(--mono);color:var(--dim);flex:none;}
+  .project-dot{width:7px;height:7px;border-radius:50%;flex:none;}
+
+  /* Estados vazios da sidebar */
+  .sidebar-empty{display:flex;flex-direction:column;align-items:center;gap:8px;padding:22px 12px;text-align:center;color:var(--dim);}
+  .sidebar-empty p{margin:0;font-size:12px;line-height:1.5;}
+  .sidebar-empty-hint{font-size:12px;line-height:1.5;}
+  .sidebar-backdrop{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:19;}
+
+  .sidebar-footer{
+    padding:12px 14px;border-top:1px solid var(--line-subtle);background:rgba(0,0,0,.15);
+    display:flex;align-items:center;justify-content:space-between;
+  }
+  .user-badge{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--dim);}
+  .user-dot{width:8px;height:8px;border-radius:50%;background:var(--green);}
+
+  /* Área Principal */
+  .main-app{flex:1;min-width:0;display:flex;flex-direction:column;height:100%;overflow:hidden;background:var(--bg);border:1px solid var(--line);border-radius:10px;}
+  .main-topbar{
+    padding:12px 20px 10px;border-bottom:1px solid var(--line);background:var(--bg);
+    display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;flex:none;
+  }
+  .topbar-left{display:flex;align-items:center;gap:12px;min-width:0;}
+  .mobile-menu-btn{display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:40px;background:none;border:1px solid transparent;border-radius:6px;color:var(--fg);font-size:18px;cursor:pointer;}
+  .mobile-menu-btn:hover{border-color:var(--line);color:var(--cyan);}
+  .breadcrumbs{font:12px var(--mono);color:var(--dim);margin-bottom:3px;}
+  .project-title-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;min-width:0;}
+  .project-title-row h1{margin:0;font-size:19px;letter-spacing:-.01em;font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .project-actions-btn{background:none;border:1px solid var(--line);color:var(--dim);cursor:pointer;font-size:12px;padding:4px 8px;border-radius:5px;display:inline-flex;align-items:center;gap:5px;min-height:40px;}
+  .project-actions-btn:hover{background:var(--surface-2);color:var(--fg);border-color:var(--cyan);}
+
+  /* Barra de Equipe do Setor */
+  .space-team-bar{
+    display:flex;align-items:center;gap:10px;padding:8px 20px;background:var(--surface);
+    border-bottom:1px solid var(--line-subtle);font-size:12px;flex:none;
+  }
+  .space-team-label{font:700 12px var(--mono);color:var(--dim);letter-spacing:.08em;text-transform:uppercase;}
+  .space-member-avatars{display:flex;align-items:center;gap:5px;flex-wrap:wrap;}
+  .member-avatar-chip{
+    display:inline-flex;align-items:center;gap:5px;background:var(--surface-2);border:1px solid var(--line);
+    border-radius:20px;padding:2px 8px 2px 4px;font:500 12px var(--sans);
+  }
+  .member-avatar-circle{width:20px;height:20px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:700;color:#0c1114;}
+  .lead-badge{font:700 12px var(--mono);background:var(--yellow);color:#0c1114;padding:2px 5px;border-radius:3px;text-transform:uppercase;}
+
+  .tabs{display:flex;gap:4px;align-items:center;}
+  .tab{
+    background:none;border:none;border-bottom:2px solid transparent;color:var(--dim);
+    padding:8px 12px;font:600 12.5px var(--sans);cursor:pointer;transition:.12s;min-height:40px;
+  }
+  .tab:hover{color:var(--fg);}
+  .tab.active{color:var(--cyan);border-bottom-color:var(--cyan);}
+
+  /* Toolbar de Filtros */
+  .toolbar{
+    padding:9px 20px;border-bottom:1px solid var(--line-subtle);background:var(--surface);
+    display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:none;
+  }
+  .toolbar select, .toolbar input, .filter-panel select{
+    background:var(--surface-2);color:var(--fg);border:1px solid var(--line);
+    border-radius:6px;padding:6px 9px;font:12px var(--sans);outline:none;
+  }
+  .toolbar select:focus, .toolbar input:focus, .filter-panel select:focus{border-color:var(--cyan);}
+  .spacer{flex:1;}
+  .filter-panel{
+    padding:0 20px 10px;border-bottom:1px solid var(--line-subtle);background:var(--surface);
+    display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:none;
+  }
+  .filter-panel[hidden]{display:none;}
+  .filter-count{font:700 12px var(--mono);color:var(--cyan);margin-left:2px;}
+  .toolbar-hint{font:12px var(--mono);color:var(--dim);white-space:nowrap;}
+  @media (min-width:1200px){
+    #btnToggleFilters{display:none;}
+    .filter-panel{display:flex !important;}
+  }
+
+  .btn{
+    display:inline-flex;align-items:center;gap:6px;background:var(--surface-2);color:var(--fg);
+    border:1px solid var(--line);border-radius:6px;padding:6px 11px;font:500 12px var(--sans);
+    cursor:pointer;text-decoration:none;transition:.15s;min-height:40px;
+  }
+  .btn:hover{border-color:var(--cyan);}
+  .btn-primary{background:var(--cyan);border-color:var(--cyan);color:#0c1114;font-weight:700;}
+  .btn-primary:hover{filter:brightness(1.08);}
+  .btn-danger{background:transparent;border-color:var(--red);color:var(--red);}
+  .btn-sm{padding:5px 9px;font-size:12px;min-height:40px;}
+  .btn-ghost{background:transparent;border-color:transparent;color:var(--dim);}
+  .btn-ghost:hover{color:var(--fg);border-color:var(--line);}
+  .icon-btn{background:none;border:none;color:var(--dim);cursor:pointer;padding:3px 6px;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:40px;}
+  .icon-btn:hover{background:var(--surface-3);color:var(--fg);}
+
+  /* View Container */
+  .content-area{flex:1;overflow:auto;padding:16px 20px 40px;}
+  .view-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px;}
+  .view-head h2{margin:0;font-size:15px;font-weight:700;}
+  .view-sub{margin:2px 0 0;color:var(--dim);font-size:12px;}
+
+  /* Kanban Board */
+  .board-shell{position:relative;}
+  .board-shell::after{
+    content:'';position:absolute;top:0;right:0;bottom:16px;width:40px;pointer-events:none;
+    background:linear-gradient(to left, var(--bg), transparent);
+    opacity:0;transition:opacity .15s ease;
+  }
+  .board-shell.pode-rolar::after{opacity:1;}
+  .board{display:flex;gap:12px;align-items:flex-start;overflow-x:auto;padding-bottom:16px;scroll-snap-type:x proximity;}
+  .column{background:var(--surface);border:1px solid var(--line);border-radius:9px;min-width:280px;width:280px;flex:none;display:flex;flex-direction:column;max-height:calc(100vh - 250px);scroll-snap-align:start;}
+  .column.drag-over{border-color:var(--cyan);box-shadow:0 0 0 1px var(--cyan) inset;}
+  .column-head{display:flex;align-items:center;gap:7px;padding:10px 12px;border-bottom:1px solid var(--line);}
+  .column-head h3{font-size:12.5px;margin:0;flex:1;}
+  .col-count{font:600 12px var(--mono);background:var(--surface-3);border-radius:20px;padding:2px 7px;color:var(--dim);}
+  .column-body{padding:8px;display:flex;flex-direction:column;gap:8px;overflow-y:auto;min-height:80px;}
+  .column-empty{border:1px dashed var(--line);border-radius:6px;padding:14px 10px;text-align:center;color:var(--dim);font-size:12px;line-height:1.45;}
+  .column-empty .btn{margin-top:8px;}
+  @media (min-width:1600px){
+    .board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);overflow-x:visible;}
+    .column{width:auto;min-width:0;}
+    .board-shell::after{display:none;}
+  }
+
+  .card{background:var(--surface-2);border:1px solid var(--line);border-radius:7px;padding:10px;margin-bottom:0;cursor:grab;touch-action:none;}
+  .card:hover{border-color:#484852;}
+  .card:active{cursor:grabbing;}
+  .card:focus-visible{outline:2px solid var(--cyan);outline-offset:2px;}
+  .card.dragging{opacity:.4;}
+  .card-top{display:flex;gap:6px;align-items:flex-start;min-width:0;}
+  .card-grip{display:inline-flex;align-items:center;color:var(--dim);opacity:0;transition:opacity .12s;flex:none;}
+  .card:hover .card-grip, .card:focus-visible .card-grip{opacity:.8;}
+  .priority-dot{width:7px;height:7px;border-radius:50%;flex:none;margin-top:5px;}
+  .card-title{font-size:12.5px;font-weight:600;line-height:1.4;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .card-title.done{text-decoration:line-through;color:var(--dim);}
+  .card-project-tag{font:600 12px var(--mono);border-radius:3px;padding:1px 5px;background:var(--surface-3);color:var(--dim);margin-bottom:6px;display:inline-block;}
+  .card-meta{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:8px;color:var(--dim);font:12px var(--mono);}
+  .card-meta .svg-icon{width:12px;height:12px;}
+  .chip{display:inline-flex;align-items:center;gap:4px;border-radius:20px;padding:2px 6px;font:600 12px var(--mono);border:1px solid transparent;}
+  .chip-label{border-color:currentColor;background:transparent;}
+  .chip-assignee{background:var(--surface-3);border-color:var(--line);color:var(--fg);}
+  .chip-blocked{background:rgba(238,83,150,0.15);border-color:var(--red);color:var(--red);}
+  .chip-checklist{background:var(--surface-3);border-color:var(--line);color:var(--dim);}
+  .chip-checklist.done{color:var(--green);border-color:rgba(66,190,101,0.3);}
+  .due{display:inline-flex;align-items:center;gap:3px;padding:1px 5px;border-radius:4px;background:var(--surface-3);}
+  .due.overdue{background:rgba(238,83,150,0.15);color:var(--red);font-weight:700;}
+  .due.today{background:rgba(241,194,27,0.15);color:var(--yellow);font-weight:600;}
+
+  /* Adicionar Tarefa Rápida Inline */
+  .col-quick-add{margin-top:6px;padding:4px 0;}
+  .btn-quick-add{
+    width:100%;background:transparent;border:1px dashed var(--line);border-radius:6px;
+    color:var(--dim);font-size:12px;padding:6px 8px;cursor:pointer;display:inline-flex;
+    align-items:center;justify-content:center;gap:6px;transition:.12s;
+  }
+  .btn-quick-add:hover{border-color:var(--cyan);color:var(--cyan);background:rgba(61,219,217,0.05);}
+  .quick-add-form{display:none;background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:8px;}
+  .quick-add-form.open{display:block;}
+  .quick-add-input{
+    width:100%;background:var(--surface);border:1px solid var(--line);border-radius:4px;
+    padding:6px 8px;font:12.5px var(--sans);color:var(--fg);outline:none;resize:none;
+  }
+  .quick-add-input:focus{border-color:var(--cyan);}
+  .quick-add-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin-top:6px;}
+
+  /* Backlog */
+  .backlog-list{display:flex;flex-direction:column;gap:6px;}
+  .backlog-row{display:flex;align-items:center;gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:7px;padding:9px 12px;flex-wrap:wrap;}
+  .backlog-row:hover{border-color:#484852;}
+  .backlog-row .title{
+    font:600 12.8px var(--sans);color:var(--fg);flex:1;min-width:140px;cursor:pointer;
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;
+    background:none;border:0;padding:0;
+  }
+  .backlog-row .title:hover{color:var(--cyan);}
+  .backlog-row select{
+    background:var(--surface-2);color:var(--fg);border:1px solid var(--line);
+    border-radius:6px;padding:5px 8px;font:12px var(--sans);outline:none;
+  }
+  .backlog-row select:focus{border-color:var(--cyan);}
+  .drag-handle{cursor:grab;color:var(--dim);font-size:13px;user-select:none;display:inline-flex;align-items:center;min-width:24px;min-height:40px;justify-content:center;}
+
+  /* Sprints */
+  .sprint-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;}
+  .sprint-card{background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:14px;}
+  .sprint-card.active{border-color:var(--green);}
+  .sprint-card.closed{opacity:.72;}
+  .sprint-head{display:flex;align-items:center;gap:8px;margin-bottom:6px;}
+  .sprint-head h3{margin:0;font-size:13.5px;flex:1;}
+  .status{font:700 12px var(--mono);text-transform:uppercase;letter-spacing:.06em;border-radius:20px;padding:3px 8px;}
+  .status.planned{background:#2a2a30;color:var(--dim);}
+  .status.active{background:rgba(66,190,101,.15);color:var(--green);}
+  .status.closed{background:rgba(150,150,160,.13);color:var(--dim);}
+  .progress{height:5px;background:var(--surface-3);border-radius:4px;overflow:hidden;margin:8px 0;}
+  .progress > span{display:block;height:100%;background:var(--green);}
+  .sprint-empty-hint{font-size:12px;color:var(--dim);margin-top:8px;line-height:1.45;}
+
+  /* Modals */
+  .overlay{position:fixed;inset:0;background:rgba(0,0,0,.65);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;z-index:100;padding:16px;}
+  .modal{background:var(--surface);border:1px solid var(--line);border-radius:10px;width:min(660px,100%);max-width:none;padding:0;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 12px 40px rgba(0,0,0,.5);}
+  .modal-head{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line);}
+  .modal-head h2{margin:0;font-size:14.5px;flex:1;font-weight:700;}
+  .modal-body{padding:16px 18px;overflow-y:auto;display:flex;flex-direction:column;gap:14px;}
+  .modal-actions{padding:12px 18px;border-top:1px solid var(--line);display:flex;align-items:center;gap:8px;background:rgba(0,0,0,.15);}
+  label.field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--dim);font-family:var(--mono);text-transform:uppercase;letter-spacing:.04em;}
+  .field input, .field select, .field textarea{
+    background:var(--surface-2);color:var(--fg);border:1px solid var(--line);border-radius:6px;
+    padding:8px 10px;font:12.5px var(--sans);outline:none;
+  }
+  .field input:focus, .field select:focus, .field textarea:focus{border-color:var(--cyan);}
+  .field textarea{resize:vertical;line-height:1.5;}
+  .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
+
+  /* Membros do Setor Modal */
+  .space-member-row{display:flex;align-items:center;gap:10px;padding:8px 10px;background:var(--surface-2);border:1px solid var(--line);border-radius:6px;}
+
+  /* Checklist e Links no Modal */
+  .checklist-item{display:flex;align-items:center;gap:8px;padding:4px 0;}
+  .checklist-item.done span{text-decoration:line-through;color:var(--dim);}
+  .link-row{display:flex;align-items:center;gap:8px;padding:4px 0;font-size:12px;}
+  .comment-box{background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:10px;margin-bottom:8px;font-size:12px;line-height:1.5;}
+  .comment-meta{font:12px var(--mono);color:var(--dim);margin-bottom:4px;}
+
+  .empty{border:1px dashed var(--line);border-radius:8px;padding:32px;text-align:center;color:var(--dim);font-size:13px;}
+  .empty h3{margin:0 0 8px;color:var(--fg);font-size:16px;}
+  .empty p{margin:0 0 14px;line-height:1.5;}
+  .empty-icon{display:flex;align-items:center;justify-content:center;width:48px;height:48px;margin:0 auto 12px;border-radius:50%;background:var(--surface-2);color:var(--dim);}
+  .link-icon{display:inline-flex;align-items:center;color:var(--dim);flex:none;}
+  .skeleton-line{display:block;height:10px;border-radius:4px;background:var(--surface-3);}
+  .skeleton-card{height:72px;border-radius:7px;background:linear-gradient(90deg,var(--surface-2) 25%,var(--surface-3) 37%,var(--surface-2) 63%);background-size:400% 100%;animation:skeleton 1.4s ease infinite;margin-bottom:8px;}
+  @keyframes skeleton{0%{background-position:100% 50%}100%{background-position:0 50%}}
+
+  @media (max-width:768px){
+    .app-shell{gap:0;}
+    .project-sidebar{position:fixed;inset:0 auto 0 0;width:280px;min-width:280px;background:var(--sidebar-bg);border-right:1px solid var(--line);transform:translateX(-100%);box-shadow:0 0 40px rgba(0,0,0,.5);}
+    .project-sidebar.open{transform:translateX(0);}
+    .main-app{height:calc(100vh - 24px);}
+    .content-area{padding:12px 12px 32px;}
+    .toolbar, .filter-panel{padding-left:12px;padding-right:12px;}
+    .column{min-width:82vw;width:82vw;}
+    .main-topbar{padding:10px 12px;}
+    .space-team-bar{padding:8px 12px;}
+  }
+</style>
+{% endblock %}
+{% block content %}
+<div class="app-shell">
+  <!-- Sidebar Lateral -->
+  <aside class="project-sidebar" id="appSidebar">
+    <div class="sidebar-header">
+      <div class="ws-brand" style="flex:1;min-width:0;">
+        <div class="ws-avatar">{{ workspace.name[0]|upper }}</div>
+        <div class="ws-meta">
+          <div class="ws-title">{{ workspace.name }}</div>
+          <div class="ws-sub">Projetos e gestão de trabalho</div>
+        </div>
+      </div>
+      <button type="button" class="btn-collapse-sidebar" id="btnCollapseSidebar" title="Recolher painel" aria-label="Recolher painel">
+        <svg class="svg-icon" width="16" height="16" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"></polyline></svg>
+      </button>
+    </div>
+
+    <div class="sidebar-scroll">
+      <!-- Setores & Espaços -->
+      <div class="sidebar-section">
+        <div class="sidebar-section-title">
+          <span>SETORES & ESPAÇOS</span>
+          <button class="sidebar-add-btn" id="btnOpenSpaceModal" title="Criar novo setor / espaço">
+            <svg class="svg-icon" width="13" height="13" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+          </button>
+        </div>
+        <div id="spacesTree">
+          <!-- Renderizado via static/projetos.js -->
+        </div>
+      </div>
+    </div>
+
+    <div class="sidebar-footer">
+      <div class="user-badge">
+        <span class="user-dot"></span>
+        {% if user %}
+          <span>{{ user.google_name or user.google_email }}</span>
+        {% elif debug %}
+          <span>Modo Demo Local</span>
+        {% else %}
+          <span>Sessão ativa</span>
+        {% endif %}
+      </div>
+      <div style="display:flex;gap:6px;align-items:center;">
+        {% if debug and is_admin %}
+        <span style="font:700 12px var(--mono);color:var(--cyan);background:rgba(61,219,217,.12);padding:2px 6px;border-radius:4px;">ADMIN</span>
+        {% endif %}
+        <a href="/auth/logout" class="icon-btn" title="Sair" aria-label="Sair">
+          <svg class="svg-icon" width="14" height="14" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>
+        </a>
+      </div>
+    </div>
+  </aside>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
+
+  <!-- Área Principal -->
+  <main class="main-app">
+    <!-- Topbar -->
+    <header class="main-topbar">
+      <div class="topbar-left">
+        <button class="mobile-menu-btn" id="sidebarToggle" aria-label="Abrir ou recolher painel de setores" title="Setores e projetos">
+          <svg class="svg-icon" width="18" height="18" viewBox="0 0 24 24"><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
+        </button>
+        <div>
+          <div class="breadcrumbs" id="topbarBreadcrumbs">Setor > Projeto</div>
+          <div class="project-title-row">
+            <h1 id="currentContextTitle">Projeto</h1>
+            {% if is_admin %}
+            <button class="project-actions-btn" id="btnNewProject" title="Criar novo projeto">+ Novo projeto</button>
+            {% endif %}
+            <button class="project-actions-btn" id="btnEditContext" title="Configurar">
+              <svg class="svg-icon" width="13" height="13" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>
+              <span id="btnEditContextLabel">Configurar</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-view="board" role="tab">Board</button>
+        <button class="tab" data-view="backlog" role="tab">Backlog</button>
+        <button class="tab" data-view="sprints" role="tab">Sprints</button>
+        <button class="tab" data-view="metrics" role="tab">Métricas</button>
+        <button class="tab" data-view="activity" role="tab">Atividade</button>
+      </div>
+    </header>
+
+    <!-- Barra de Pessoas do Setor (se visualizando um setor) -->
+    <div class="space-team-bar" id="spaceTeamBar" hidden>
+      <span class="space-team-label">EQUIPE DO SETOR:</span>
+      <div class="space-member-avatars" id="spaceMemberAvatars"></div>
+      <span class="spacer"></span>
+      {% if is_admin %}
+      <button class="btn btn-sm btn-ghost" id="btnManageSpaceMembers" style="gap:5px;">
+        <svg class="svg-icon" width="13" height="13" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+        Gerenciar pessoas
+      </button>
+      {% endif %}
+    </div>
+
+    <!-- Toolbar de Filtros -->
+    <div class="toolbar" id="toolbar">
+      <input id="filterSearch" placeholder="Buscar tarefas..." title="Buscar tarefas ( / )" aria-label="Buscar tarefas" style="min-width:180px;">
+      <button class="btn btn-sm" id="btnToggleFilters" aria-expanded="false" aria-controls="filterPanel" title="Mostrar filtros">
+        Filtros<span class="filter-count" id="filterCount" hidden></span>
+      </button>
+      <button class="btn btn-sm btn-ghost" id="filterClear" hidden>Limpar</button>
+      <span class="toolbar-hint" title="Atalhos de teclado">N nova · / busca · Esc fecha</span>
+      <span class="spacer"></span>
+    </div>
+    <div class="filter-panel" id="filterPanel" hidden>
+      <select id="filterAssignee" aria-label="Filtrar por responsável"><option value="">Responsável (Todos)</option></select>
+      <select id="filterPriority" aria-label="Filtrar por prioridade">
+        <option value="">Prioridade (Todas)</option>
+        <option value="urgente">Urgente</option>
+        <option value="alta">Alta</option>
+        <option value="media">Média</option>
+        <option value="baixa">Baixa</option>
+      </select>
+      <select id="filterSprint" aria-label="Filtrar por sprint"><option value="">Sprint (Todas)</option><option value="none">Sem sprint</option></select>
+      <select id="filterLabel" aria-label="Filtrar por label"><option value="">Label (Todas)</option></select>
+    </div>
+
+    <!-- Conteúdo da Visão -->
+    <div class="content-area">
+      <section id="view-board">
+        <div class="view-head">
+          <div>
+            <h2>Quadro</h2>
+            <p class="view-sub" id="boardSummary">Arraste os cartões entre as colunas.</p>
+          </div>
+          <button class="btn btn-primary btn-sm" id="btnTopNewTask" title="Nova tarefa (N)">
+            <svg class="svg-icon" width="13" height="13" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+            Nova Tarefa
+          </button>
+        </div>
+        <div class="board-shell" id="boardShell">
+          <div class="board" id="board"></div>
+        </div>
+        <div class="empty" id="boardEmpty" hidden>Nenhuma tarefa encontrada neste setor ou projeto.</div>
+      </section>
+
+      <section id="view-backlog" hidden>
+        <div class="toolbar" style="background:none;padding:0 0 12px;">
+          <button class="btn btn-primary btn-sm" id="btnBacklogTask">
+            <svg class="svg-icon" width="13" height="13" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+            Tarefa no backlog
+          </button>
+          <span style="font-size:12px;color:var(--dim);margin-left:6px;">Arraste para priorizar ou escolha a sprint para planejar.</span>
+        </div>
+        <div class="backlog-list" id="backlog"></div>
+      </section>
+
+      <section id="view-sprints" hidden>
+        <div style="background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:14px;">
+          <h3 style="margin:0 0 10px;font-size:13.5px;">Nova sprint</h3>
+          <div class="form-grid">
+            <label class="field">Nome<input id="sprintName" placeholder="Sprint 1"></label>
+            <label class="field">Meta<input id="sprintGoal" placeholder="Objetivo da sprint"></label>
+            <label class="field">Início<input id="sprintStart" type="date"></label>
+            <label class="field">Fim<input id="sprintEnd" type="date"></label>
+          </div>
+          <div style="margin-top:10px;"><button class="btn btn-primary btn-sm" id="btnNewSprint">Criar sprint</button></div>
+        </div>
+        <div class="sprint-grid" id="sprints"></div>
+      </section>
+
+      <section id="view-metrics" hidden>
+        <div id="metrics"></div>
+      </section>
+
+      <section id="view-activity" hidden>
+        <div style="background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px;">
+          <div id="activity" style="display:flex;flex-direction:column;gap:8px;"></div>
+        </div>
+      </section>
+    </div>
+  </main>
+</div>
+
+<!-- Modal de Tarefa -->
+<div class="overlay" id="taskOverlay" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="taskModalTitle">
+    <div class="modal-head">
+      <h2 id="taskModalTitle">Tarefa</h2>
+      <span style="font:12px var(--mono);color:var(--dim);" id="taskModalMeta"></span>
+      <button class="icon-btn" id="taskClose" aria-label="Fechar">
+        <svg class="svg-icon" width="14" height="14" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      </button>
+    </div>
+    <div class="modal-body" id="taskBody"></div>
+    <div class="modal-actions">
+      <button class="btn btn-danger" id="taskDelete">Apagar</button>
+      <span style="flex:1"></span>
+      <button class="btn" id="taskCancel">Cancelar</button>
+      <button class="btn btn-primary" id="taskSave">Salvar tarefa</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal de Espaço / Setor -->
+<div class="overlay" id="spaceOverlay" hidden>
+  <div class="modal" style="width:min(480px,100%);" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <h2 id="spaceModalTitle">Novo Setor / Espaço</h2>
+      <button class="icon-btn" id="spaceClose">
+        <svg class="svg-icon" width="14" height="14" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <label class="field">Nome do Setor<input id="spaceName" placeholder="Ex.: Fuselagem, Aviônica, Comercial..."></label>
+      <label class="field">Descrição<textarea id="spaceDescription" rows="2" placeholder="Finalidade deste setor"></textarea></label>
+      <label class="field">Cor de Identificação<input id="spaceColor" type="color" value="#3ddbd9"></label>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-danger" id="spaceDelete" hidden>Apagar</button>
+      <span style="flex:1"></span>
+      <button class="btn" id="spaceCancel">Cancelar</button>
+      <button class="btn btn-primary" id="spaceSave">Salvar setor</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal de Gerenciar Pessoas do Setor -->
+<div class="overlay" id="spaceMembersOverlay" hidden>
+  <div class="modal" style="width:min(520px,100%);" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <h2 id="spaceMembersTitle">Equipe do Setor</h2>
+      <button class="icon-btn" id="spaceMembersClose">
+        <svg class="svg-icon" width="14" height="14" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <div style="background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:10px;margin-bottom:8px;">
+        <div style="font:700 12px var(--mono);color:var(--dim);margin-bottom:8px;">ADICIONAR INTEGRANTE</div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <select id="selectNewSpaceMember" style="flex:1;"></select>
+          <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;color:var(--fg);cursor:pointer;">
+            <input type="checkbox" id="checkNewSpaceMemberLead"> Líder
+          </label>
+          <button class="btn btn-primary btn-sm" id="btnAddSpaceMember">Adicionar</button>
+        </div>
+      </div>
+
+      <div style="font:700 12px var(--mono);color:var(--dim);margin:6px 0;">INTEGRANTES DO SETOR</div>
+      <div id="spaceMembersList" style="display:flex;flex-direction:column;gap:6px;"></div>
+    </div>
+    <div class="modal-actions">
+      <span style="flex:1"></span>
+      <button class="btn" id="spaceMembersDone">Concluído</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal de Projeto -->
+<div class="overlay" id="projectOverlay" hidden>
+  <div class="modal" style="width:min(500px,100%);" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <h2 id="projectModalTitle">Novo Projeto</h2>
+      <button class="icon-btn" id="projectClose">
+        <svg class="svg-icon" width="14" height="14" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <label class="field">Nome do Projeto<input id="projectName" placeholder="Ex.: Sistema de Telemetria"></label>
+      <label class="field">Setor / Espaço
+        <select id="projectSpaceSelect">
+          <option value="">Sem setor (Geral)</option>
+        </select>
+      </label>
+      <label class="field">Descrição<textarea id="projectDescription" rows="3" placeholder="Objetivo do projeto"></textarea></label>
+      <label class="field">Cor<input id="projectColor" type="color" value="#3ddbd9"></label>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-danger" id="projectDelete" hidden>Apagar</button>
+      <span style="flex:1"></span>
+      <button class="btn" id="projectCancel">Cancelar</button>
+      <button class="btn btn-primary" id="projectSave">Salvar projeto</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+{% endblock %}
+{% block scripts %}
+<script id="projetos-data" type="application/json">
+{{ {
+  "slots": slots,
+  "workspace": workspace,
+  "user": user,
+  "is_admin": is_admin,
+  "spaces": spaces,
+  "projects": projects,
+  "labels": labels,
+  "members": members,
+  "teams": teams
+}|tojson }}
+</script>
+<script src="/static/common.js"></script>
+<script src="/static/projetos.js"></script>
+{% endblock %}

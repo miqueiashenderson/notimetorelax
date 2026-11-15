@@ -1,0 +1,560 @@
+import json
+
+import pytest
+
+import projects_db
+from database import add_member, add_team_member, create_team, get_or_create_user
+
+
+def _login(client, sub, email, name=""):
+    import main as mm
+    user = get_or_create_user(sub, email, name)
+    client.cookies.set("user_session", mm._make_user_session_token(user.id))
+    return user
+
+
+def _projeto(client, slug, nome="Projeto teste"):
+    resp = client.post(
+        f"/api/workspace/{slug}/projects", json={"name": nome, "description": "desc"}
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+def _colunas(client, slug, project_id):
+    resp = client.get(f"/api/workspace/{slug}/projects/{project_id}")
+    assert resp.status_code == 200
+    return resp.json()["columns"]
+
+
+def _criar_tarefa(client, slug, project_id, **kwargs):
+    payload = {"title": "Tarefa"}
+    payload.update(kwargs)
+    resp = client.post(
+        f"/api/workspace/{slug}/projects/{project_id}/tasks", json=payload
+    )
+    return resp
+
+
+class TestProjetosPage:
+    def test_page_renders_sem_login_no_modo_demo(self, client, workspace, members):
+        resp = client.get(f"/workspace/{workspace.slug}/projetos")
+        assert resp.status_code == 200
+        assert "Projetos e gestão de trabalho" in resp.text
+        assert "projetos-data" in resp.text
+        assert "/static/projetos.js" in resp.text
+
+    def test_page_workspace_inexistente(self, client):
+        resp = client.get("/workspace/nope/projetos")
+        assert resp.status_code == 200
+        assert "não encontrado" in resp.text.lower()
+
+    def test_page_redireciona_com_senha(self, client, workspace_with_password):
+        resp = client.get(
+            f"/workspace/{workspace_with_password.slug}/projetos", follow_redirects=False
+        )
+        assert resp.status_code == 302
+        assert "/login" in resp.headers["location"]
+
+    def test_dashboard_e_escala_tem_link_projetos(self, client, workspace, members):
+        for url in (f"/workspace/{workspace.slug}", f"/workspace/{workspace.slug}/escala"):
+            resp = client.get(url)
+            assert resp.status_code == 200
+            assert f"/workspace/{workspace.slug}/projetos" in resp.text
+
+
+class TestProjetosCRUD:
+    def test_cria_projeto_com_colunas_padrao(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        assert projeto["name"] == "Projeto teste"
+        nomes = [c["name"] for c in projeto["columns"]]
+        assert nomes == ["A fazer", "Em andamento", "Revisão", "Concluído"]
+        assert projeto["columns"][-1]["is_done"] is True
+
+    def test_lista_projetos_com_contagens(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        colunas = _colunas(client, workspace.slug, projeto["id"])
+        _criar_tarefa(client, workspace.slug, projeto["id"], title="A", column_id=colunas[0]["id"])
+        _criar_tarefa(client, workspace.slug, projeto["id"], title="B", column_id=colunas[-1]["id"])
+        resp = client.get(f"/api/workspace/{workspace.slug}/projects")
+        assert resp.status_code == 200
+        dados = resp.json()
+        assert len(dados) == 1
+        assert dados[0]["task_count"] == 2
+        assert dados[0]["done_count"] == 1
+        assert dados[0]["open_count"] == 1
+
+    def test_atualiza_e_arquiva_projeto(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        resp = client.patch(
+            f"/api/workspace/{workspace.slug}/projects/{projeto['id']}",
+            json={"name": "Renomeado", "archived": True},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["name"] == "Renomeado"
+        assert resp.json()["archived_at"]
+        lista = client.get(f"/api/workspace/{workspace.slug}/projects").json()
+        assert lista == []
+
+    def test_apaga_projeto_em_cascata(self, client, workspace, members, session):
+        projeto = _projeto(client, workspace.slug)
+        colunas = _colunas(client, workspace.slug, projeto["id"])
+        tarefa = _criar_tarefa(
+            client, workspace.slug, projeto["id"], title="Some", column_id=colunas[0]["id"]
+        ).json()
+        client.post(
+            f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}/comments",
+            json={"body": "oi"},
+        )
+        resp = client.delete(f"/api/workspace/{workspace.slug}/projects/{projeto['id']}")
+        assert resp.status_code == 200
+        assert client.get(f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}").status_code == 404
+
+    def test_projeto_inexistente_404(self, client, workspace):
+        resp = client.get(f"/api/workspace/{workspace.slug}/projects/9999")
+        assert resp.status_code == 404
+
+
+class TestTarefas:
+    def test_cria_tarefa_no_board_e_no_backlog(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        colunas = _colunas(client, workspace.slug, projeto["id"])
+        no_board = _criar_tarefa(
+            client, workspace.slug, projeto["id"], title="Board", column_id=colunas[0]["id"]
+        )
+        no_backlog = _criar_tarefa(client, workspace.slug, projeto["id"], title="Backlog")
+        assert no_board.status_code == 200
+        assert no_board.json()["column_id"] == colunas[0]["id"]
+        assert no_backlog.json()["column_id"] is None
+
+        board = client.get(
+            f"/api/workspace/{workspace.slug}/projects/{projeto['id']}/board"
+        ).json()
+        assert [t["title"] for c in board["columns"] for t in c["tasks"]] == ["Board"]
+        backlog = client.get(
+            f"/api/workspace/{workspace.slug}/projects/{projeto['id']}/backlog"
+        ).json()
+        assert [t["title"] for t in backlog["tasks"]] == ["Backlog"]
+
+    def test_titulo_obrigatorio(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        resp = _criar_tarefa(client, workspace.slug, projeto["id"], title="   ")
+        assert resp.status_code == 400
+
+    def test_responsavel_xor(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        time = create_team(workspace.id, "Equipe A")
+        resp = _criar_tarefa(
+            client, workspace.slug, projeto["id"],
+            assignee_member_id=members[0].id, assignee_team_id=time.id,
+        )
+        assert resp.status_code == 400
+        assert "pessoa ou uma equipe" in resp.json()["erro"]
+
+    def test_responsavel_pessoa_ou_equipe(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        time = create_team(workspace.id, "Equipe A")
+        add_team_member(time.id, members[0].id)
+        pessoa = _criar_tarefa(
+            client, workspace.slug, projeto["id"], assignee_member_id=members[0].id
+        ).json()
+        equipe = _criar_tarefa(
+            client, workspace.slug, projeto["id"], assignee_team_id=time.id
+        ).json()
+        assert pessoa["assignee"]["type"] == "member"
+        assert equipe["assignee"]["type"] == "team"
+
+    def test_move_card_e_conclui_na_coluna_final(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        colunas = _colunas(client, workspace.slug, projeto["id"])
+        tarefa = _criar_tarefa(
+            client, workspace.slug, projeto["id"], title="Mover", column_id=colunas[0]["id"]
+        ).json()
+        resp = client.post(
+            f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}/move",
+            json={"column_id": colunas[-1]["id"]},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["column_id"] == colunas[-1]["id"]
+        assert resp.json()["completed_at"]
+
+    def test_move_para_backlog(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        colunas = _colunas(client, workspace.slug, projeto["id"])
+        tarefa = _criar_tarefa(
+            client, workspace.slug, projeto["id"], column_id=colunas[0]["id"]
+        ).json()
+        resp = client.post(
+            f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}/move",
+            json={"column_id": None},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["column_id"] is None
+
+    def test_reordena_com_before_id(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        colunas = _colunas(client, workspace.slug, projeto["id"])
+        primeira = _criar_tarefa(
+            client, workspace.slug, projeto["id"], title="1", column_id=colunas[0]["id"]
+        ).json()
+        segunda = _criar_tarefa(
+            client, workspace.slug, projeto["id"], title="2", column_id=colunas[0]["id"]
+        ).json()
+        resp = client.post(
+            f"/api/workspace/{workspace.slug}/tasks/{segunda['id']}/move",
+            json={"column_id": colunas[0]["id"], "before_id": primeira["id"]},
+        )
+        assert resp.status_code == 200
+        board = client.get(
+            f"/api/workspace/{workspace.slug}/projects/{projeto['id']}/board"
+        ).json()
+        titulos = [t["title"] for t in board["columns"][0]["tasks"]]
+        assert titulos == ["2", "1"]
+
+    def test_version_conflitante(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        tarefa = _criar_tarefa(client, workspace.slug, projeto["id"]).json()
+        resp = client.patch(
+            f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}",
+            json={"title": "Nova", "version": 999},
+        )
+        assert resp.status_code == 409
+        assert resp.json()["conflict"] is True
+
+    def test_apaga_tarefa_limpa_vinculo_da_escala(
+        self, client, workspace, members, session
+    ):
+        from database import add_schedule_entry
+
+        projeto = _projeto(client, workspace.slug)
+        tarefa = _criar_tarefa(client, workspace.slug, projeto["id"]).json()
+        time = create_team(workspace.id, "Equipe A")
+        entrada = add_schedule_entry(workspace.id, time.id, 0, 0, "bloco", task_id=tarefa["id"])
+        assert entrada.task_id == tarefa["id"]
+
+        resp = client.delete(f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}")
+        assert resp.status_code == 200
+        session.expire_all()
+        from database import get_schedule_entry
+        assert get_schedule_entry(entrada.id).task_id is None
+
+
+class TestComentariosLinksEChecklist:
+    def test_comentario_markdown_sanitizado(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        tarefa = _criar_tarefa(client, workspace.slug, projeto["id"]).json()
+        corpo = "**negrito** <script>alert(1)</script> [ok](https://exemplo.com)"
+        resp = client.post(
+            f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}/comments",
+            json={"body": corpo},
+        )
+        assert resp.status_code == 200
+        html = resp.json()["body_html"]
+        assert "<strong>negrito</strong>" in html
+        assert "<script>" not in html
+        assert "&lt;script&gt;" in html
+        assert 'rel="noopener noreferrer"' in html
+
+    def test_comentario_vazio_rejeitado(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        tarefa = _criar_tarefa(client, workspace.slug, projeto["id"]).json()
+        resp = client.post(
+            f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}/comments",
+            json={"body": "   "},
+        )
+        assert resp.status_code == 400
+
+    def test_link_invalido_rejeitado(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        tarefa = _criar_tarefa(client, workspace.slug, projeto["id"]).json()
+        for url in ("javascript:alert(1)", "ftp://x.com", "exemplo.com", "https://"):
+            resp = client.post(
+                f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}/links",
+                json={"title": "x", "url": url},
+            )
+            assert resp.status_code == 400, url
+
+    def test_link_https_aceito_e_listado(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        tarefa = _criar_tarefa(client, workspace.slug, projeto["id"]).json()
+        resp = client.post(
+            f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}/links",
+            json={"title": "Docs", "url": "https://exemplo.com/doc"},
+        )
+        assert resp.status_code == 200
+        detalhe = client.get(f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}").json()
+        assert detalhe["links"][0]["url"] == "https://exemplo.com/doc"
+        assert detalhe["link_count"] == 1
+
+    def test_checklist_cria_marca_e_remove(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        tarefa = _criar_tarefa(client, workspace.slug, projeto["id"]).json()
+        item = client.post(
+            f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}/checklist",
+            json={"text": "Passo 1"},
+        ).json()
+        resp = client.patch(
+            f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}/checklist/{item['id']}",
+            json={"done": True},
+        )
+        assert resp.json()["done"] is True
+        detalhe = client.get(f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}").json()
+        assert detalhe["checklist_done"] == 1
+        assert detalhe["checklist_total"] == 1
+        assert client.delete(
+            f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}/checklist/{item['id']}"
+        ).status_code == 200
+
+    def test_labels_por_tarefa(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        tarefa = _criar_tarefa(client, workspace.slug, projeto["id"]).json()
+        label = client.post(
+            f"/api/workspace/{workspace.slug}/labels",
+            json={"name": "bug", "color": "#ff0000"},
+        ).json()
+        resp = client.put(
+            f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}/labels",
+            json={"label_ids": [label["id"]]},
+        )
+        assert resp.status_code == 200
+        assert [l["name"] for l in resp.json()["labels"]] == ["bug"]
+
+
+class TestSprints:
+    def test_cria_inicia_e_encerra_sprint(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        sprint = client.post(
+            f"/api/workspace/{workspace.slug}/projects/{projeto['id']}/sprints",
+            json={"name": "Sprint 1", "goal": "Entregar", "starts_on": "2026-01-01", "ends_on": "2026-01-14"},
+        )
+        assert sprint.status_code == 200
+        sprint_id = sprint.json()["id"]
+
+        tarefa = _criar_tarefa(
+            client, workspace.slug, projeto["id"], title="No sprint", sprint_id=sprint_id
+        ).json()
+        assert tarefa["sprint_id"] == sprint_id
+
+        assert client.post(
+            f"/api/workspace/{workspace.slug}/projects/{projeto['id']}/sprints/{sprint_id}/start"
+        ).json()["status"] == "active"
+
+        resp = client.post(
+            f"/api/workspace/{workspace.slug}/projects/{projeto['id']}/sprints/{sprint_id}/close",
+            json={},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["moved_tasks"] == 1
+        backlog = client.get(
+            f"/api/workspace/{workspace.slug}/projects/{projeto['id']}/backlog"
+        ).json()
+        assert backlog["tasks"][0]["sprint_id"] is None
+
+    def test_sprint_com_data_invalida(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        resp = client.post(
+            f"/api/workspace/{workspace.slug}/projects/{projeto['id']}/sprints",
+            json={"name": "Sprint X", "starts_on": "31/12/2026"},
+        )
+        assert resp.status_code == 400
+
+    def test_board_filtra_por_sprint(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        colunas = _colunas(client, workspace.slug, projeto["id"])
+        sprint = client.post(
+            f"/api/workspace/{workspace.slug}/projects/{projeto['id']}/sprints",
+            json={"name": "S1"},
+        ).json()
+        _criar_tarefa(
+            client, workspace.slug, projeto["id"], title="S1", column_id=colunas[0]["id"],
+            sprint_id=sprint["id"],
+        )
+        _criar_tarefa(
+            client, workspace.slug, projeto["id"], title="Fora", column_id=colunas[0]["id"]
+        )
+        board = client.get(
+            f"/api/workspace/{workspace.slug}/projects/{projeto['id']}/board?sprint_id={sprint['id']}"
+        ).json()
+        assert [t["title"] for t in board["columns"][0]["tasks"]] == ["S1"]
+
+
+class TestEscalaEMetricas:
+    def test_vincula_bloco_existente_da_escala(self, client, workspace, members):
+        from database import add_schedule_entry
+
+        projeto = _projeto(client, workspace.slug)
+        tarefa = _criar_tarefa(client, workspace.slug, projeto["id"], title="Aula prática").json()
+        time = create_team(workspace.id, "Equipe A")
+        entrada = add_schedule_entry(workspace.id, time.id, 1, 3, "bloco")
+
+        resp = client.post(
+            f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}/schedule",
+            json={"entry_id": entrada.id},
+        )
+        assert resp.status_code == 200
+        detalhe = client.get(f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}").json()
+        assert detalhe["schedule_entries"][0]["id"] == entrada.id
+        assert detalhe["schedule_entries"][0]["team_name"] == "Equipe A"
+
+        assert client.delete(
+            f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}/schedule/{entrada.id}"
+        ).status_code == 200
+
+    def test_cria_bloco_na_escala_pelo_modal(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        tarefa = _criar_tarefa(client, workspace.slug, projeto["id"], title="Estudar").json()
+        time = create_team(workspace.id, "Equipe A")
+        resp = client.post(
+            f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}/schedule",
+            json={"team_id": time.id, "day": 2, "slot": 5},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["day"] == 2
+
+    def test_bloco_duplicado_rejeitado(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        tarefa = _criar_tarefa(client, workspace.slug, projeto["id"]).json()
+        time = create_team(workspace.id, "Equipe A")
+        payload = {"team_id": time.id, "day": 2, "slot": 5}
+        assert client.post(
+            f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}/schedule", json=payload
+        ).status_code == 200
+        assert client.post(
+            f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}/schedule", json=payload
+        ).status_code == 400
+
+    def test_metricas_do_projeto(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        colunas = _colunas(client, workspace.slug, projeto["id"])
+        _criar_tarefa(client, workspace.slug, projeto["id"], title="A", column_id=colunas[0]["id"])
+        feito = _criar_tarefa(
+            client, workspace.slug, projeto["id"], title="B", column_id=colunas[-1]["id"]
+        ).json()
+        resp = client.get(
+            f"/api/workspace/{workspace.slug}/projects/{projeto['id']}/metrics"
+        )
+        assert resp.status_code == 200
+        dados = resp.json()
+        assert dados["totals"]["total"] == 2
+        assert dados["totals"]["done"] == 1
+        assert feito["completed_at"]
+
+    def test_atividade_registrada(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        _criar_tarefa(client, workspace.slug, projeto["id"], title="Com histórico")
+        resp = client.get(
+            f"/api/workspace/{workspace.slug}/projects/{projeto['id']}/activity"
+        )
+        assert resp.status_code == 200
+        acoes = [e["action"] for e in resp.json()]
+        assert "project.created" in acoes
+        assert "task.created" in acoes
+
+
+class TestPermissoes:
+    def test_nao_admin_nao_cria_projeto(self, client, workspace, members):
+        _login(client, "sub-1", "comum@exemplo.com", "Comum")
+        resp = client.post(
+            f"/api/workspace/{workspace.slug}/projects", json={"name": "Nope"}
+        )
+        assert resp.status_code == 403
+
+    def test_owner_cria_projeto(self, client, workspace, members):
+        from database import Workspace, get_engine
+        from sqlalchemy.orm import Session as Sess
+
+        owner = _login(client, "sub-owner", "owner@exemplo.com", "Owner")
+        with Sess(get_engine()) as sess:
+            sess.query(Workspace).filter_by(id=workspace.id).update({"owner_id": owner.id})
+            sess.commit()
+        resp = client.post(
+            f"/api/workspace/{workspace.slug}/projects", json={"name": "Permitido"}
+        )
+        assert resp.status_code == 200
+
+    def test_membro_comum_cria_tarefa(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        _login(client, "sub-2", "membro@exemplo.com", "Membro")
+        resp = _criar_tarefa(client, workspace.slug, projeto["id"], title="Permitida")
+        assert resp.status_code == 200
+
+
+class TestSpacesCRUD:
+    def test_cria_e_lista_espacos(self, client, workspace, members):
+        resp = client.post(
+            f"/api/workspace/{workspace.slug}/spaces",
+            json={"name": "Fuselagem", "description": "Estrutura", "color": "#3ddbd9", "icon": "🚀"},
+        )
+        assert resp.status_code == 200
+        dados = resp.json()
+        assert dados["name"] == "Fuselagem"
+        assert dados["icon"] == "🚀"
+
+        lista = client.get(f"/api/workspace/{workspace.slug}/spaces").json()
+        assert len(lista) == 1
+        assert lista[0]["name"] == "Fuselagem"
+        assert lista[0]["project_count"] == 0
+
+    def test_projeto_associado_a_espaco_e_desassociado_no_delete(self, client, workspace, members):
+        sp = client.post(
+            f"/api/workspace/{workspace.slug}/spaces",
+            json={"name": "Aviônica", "icon": "⚡"},
+        ).json()
+
+        proj = client.post(
+            f"/api/workspace/{workspace.slug}/projects",
+            json={"name": "Telemetria", "space_id": sp["id"]},
+        ).json()
+        assert proj["space_id"] == sp["id"]
+
+        # Filtro por space_id
+        filtrados = client.get(f"/api/workspace/{workspace.slug}/projects?space_id={sp['id']}").json()
+        assert len(filtrados) == 1
+        assert filtrados[0]["name"] == "Telemetria"
+
+        # Ao deletar o espaço, o projeto permanece, com space_id = None
+        del_sp = client.delete(f"/api/workspace/{workspace.slug}/spaces/{sp['id']}")
+        assert del_sp.status_code == 200
+
+        proj_apos = client.get(f"/api/workspace/{workspace.slug}/projects/{proj['id']}").json()
+        assert proj_apos["space_id"] is None
+
+    def test_nao_admin_nao_cria_nem_edita_espaco(self, client, workspace, members):
+        _login(client, "sub-regular", "regular@exemplo.com", "Regular")
+        resp = client.post(
+            f"/api/workspace/{workspace.slug}/spaces",
+            json={"name": "Proibido"},
+        )
+        assert resp.status_code == 403
+
+    def test_tarefa_com_prazo_final(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        resp = _criar_tarefa(client, workspace.slug, projeto["id"], title="Entrega", due_date="2026-12-31")
+        assert resp.status_code == 200
+        assert resp.json()["due_date"] == "2026-12-31"
+
+
+
+def test_delete_workspace_nao_deixa_orfaos_de_projetos(client, workspace, members, session):
+    from database import delete_workspace
+    from models_projects import ActivityEvent, Project, ProjectColumn, Space, Task
+
+    espaco = client.post(
+        f"/api/workspace/{workspace.slug}/spaces", json={"name": "Setor"}
+    ).json()
+    projeto = client.post(
+        f"/api/workspace/{workspace.slug}/projects",
+        json={"name": "Projeto", "space_id": espaco["id"]},
+    ).json()
+    colunas = _colunas(client, workspace.slug, projeto["id"])
+    assert _criar_tarefa(
+        client, workspace.slug, projeto["id"], title="Tarefa", column_id=colunas[0]["id"]
+    ).status_code == 200
+
+    assert delete_workspace(workspace.slug) is True
+
+    assert session.query(Space).filter_by(workspace_id=workspace.id).count() == 0
+    assert session.query(Project).filter_by(workspace_id=workspace.id).count() == 0
+    assert session.query(ProjectColumn).filter_by(project_id=projeto["id"]).count() == 0
+    assert session.query(Task).filter_by(project_id=projeto["id"]).count() == 0
+    assert session.query(ActivityEvent).filter_by(workspace_id=workspace.id).count() == 0

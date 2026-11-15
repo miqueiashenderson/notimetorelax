@@ -4,9 +4,12 @@ __pycache__/
 data/
 uploads/
 *.db
-data/
 .env
+.env.*
+!.env.example
 security-scan-output/
 dlad
 rdm_asas/
 rdm/
+.playwright/
+test-results/

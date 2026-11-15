@@ -1,8 +1,9 @@
-import os, re, time, hashlib, hmac, secrets, urllib.parse, unicodedata, csv, io, logging, threading
+import os, re, time, hashlib, hmac, secrets, urllib.parse, unicodedata, csv, io, logging, threading, asyncio
 import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request, UploadFile, File, Form, Query
 from fastapi.responses import HTMLResponse, RedirectResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
 load_dotenv()
@@ -18,13 +19,16 @@ from database import (
     get_team_members, get_workspace_team_members, add_team_member,
     remove_team_member, set_team_leader, is_team_leader, get_leading_team_ids,
     get_schedule_entries, get_schedule_entries_por_equipe, get_schedule_entry, add_schedule_entry,
-    add_schedule_entries_bulk, update_schedule_entry, delete_schedule_entry,
+    add_schedule_entries_bulk, add_schedule_entries_bulk_times,
+    update_schedule_entry, delete_schedule_entry,
     delete_schedule_entries_bulk, SCHEDULE_STATUSES,
     carregar_snapshot_workspace,
     get_workspace_admin_user_ids, is_workspace_admin, add_workspace_admin,
     remove_workspace_admin,
 )
 from extractor import extrair_de_pdf_bytes, title_case, SLOTS
+import projects_db
+from projects_db import PRIORITIES
 
 ALL_DAYS = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"]
 
@@ -55,6 +59,27 @@ GOOGLE_REDIRECT_URI = os.environ.get("GOOGLE_REDIRECT_URI", "").strip()
 GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/auth"
 GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
+
+TRUST_PROXY = os.environ.get("TRUST_PROXY", "").strip().lower() in {"1", "true", "yes"}
+PDF_PARSE_TIMEOUT = 12.0
+MAX_METRICS_DAYS = 365
+
+if not DEBUG:
+    _faltando = [
+        nome
+        for nome, valor in (
+            ("GOOGLE_CLIENT_ID", GOOGLE_CLIENT_ID),
+            ("GOOGLE_CLIENT_SECRET", GOOGLE_CLIENT_SECRET),
+            ("GOOGLE_REDIRECT_URI", GOOGLE_REDIRECT_URI),
+        )
+        if not valor
+    ]
+    if _faltando:
+        raise RuntimeError(
+            "Configuração de produção incompleta: defina "
+            + ", ".join(_faltando)
+            + ". Para desenvolvimento local, rode com DEBUG=1."
+        )
 
 _db_ready = False
 
@@ -98,9 +123,10 @@ def _rate_limit(key: str, limit: int, window: float) -> bool:
 
 
 def _client_ip(request: Request) -> str:
-    xff = request.headers.get("x-forwarded-for")
-    if xff:
-        return xff.split(",")[0].strip()
+    if TRUST_PROXY:
+        xff = request.headers.get("x-forwarded-for")
+        if xff:
+            return xff.split(",")[0].strip()
     return request.client.host if request.client else "?"
 
 
@@ -170,7 +196,7 @@ def _get_current_user(request: Request):
 
 def _require_google(request: Request) -> bool:
     if not GOOGLE_CLIENT_ID:
-        return True
+        return DEBUG
     return _current_user_id(request) is not None
 
 
@@ -324,6 +350,19 @@ def _coerce_int(value):
         return None
 
 
+def _can_delete_member(ws, member, user_id) -> bool:
+    """Admin pode remover qualquer integrante; usuário comum só o próprio vínculo."""
+    pode = False
+    if member is not None and member.workspace_id == ws.id:
+        if _is_admin(ws, user_id):
+            pode = True
+        elif user_id is not None and member.user_id == user_id:
+            pode = True
+        elif DEBUG and not GOOGLE_CLIENT_ID and user_id is None:
+            pode = True
+    return pode
+
+
 def _load_authed_ws(request: Request, slug: str):
     """Retorna (workspace, None) quando autenticado, ou (None, JSONResponse) de erro."""
     ws = get_workspace(slug)
@@ -345,6 +384,32 @@ def _busy_por_membro(members_dict) -> dict:
     }
 
 
+def _conflitos_para_equipes(ws, team_ids, cells, busy=None, members=None) -> dict:
+    """Conflitos de várias equipes em várias células, em uma só leitura.
+
+    Retorna {(team_id, dia, slot): [{"id", "name"}, ...]}. Apenas integrantes
+    das equipes informadas são avaliados.
+    """
+    resultado: dict = {}
+    cells = list(cells)
+    team_ids = list(team_ids)
+    if cells and team_ids:
+        if members is None:
+            members = {m.id: m for m in get_members(ws.id)}
+        if busy is None:
+            busy = _busy_por_membro(members)
+        for team_id in team_ids:
+            integrantes = get_team_members(team_id)
+            for (dia, slot) in cells:
+                conflitos = []
+                for tm in integrantes:
+                    membro = members.get(tm.member_id)
+                    if membro and (dia, slot) in busy.get(tm.member_id, set()):
+                        conflitos.append({"id": membro.id, "name": membro.name})
+                resultado[(team_id, dia, slot)] = conflitos
+    return resultado
+
+
 def _conflicts_for_cells(ws, team_id: int, cells, busy=None) -> dict:
     """Conflitos de VÁRIAS células de uma equipe em uma só passada ao banco.
 
@@ -352,29 +417,25 @@ def _conflicts_for_cells(ws, team_id: int, cells, busy=None) -> dict:
     células em memória. Retorna {(dia, slot): [{"id", "name"}, ...]}.
     """
     cells = list(cells)
-    if not cells:
-        return {}
-    team_members = get_team_members(team_id)
-    member_ids = {tm.member_id for tm in team_members}
-    # Busca apenas os membros que são integrantes da equipe
-    members = {m.id: m for m in get_members(ws.id) if m.id in member_ids}
-    if busy is None:
-        busy = _busy_por_membro(members)
+    conflitos_por_equipe = _conflitos_para_equipes(ws, [team_id], cells, busy=busy)
     out: dict = {}
     for (d, s) in cells:
-        key = (d, s)
-        conflitos = []
-        for tm in team_members:
-            m = members.get(tm.member_id)
-            if m and key in busy.get(tm.member_id, set()):
-                conflitos.append({"id": m.id, "name": m.name})
-        out[key] = conflitos
+        out[(d, s)] = conflitos_por_equipe.get((team_id, d, s), [])
     return out
 
 
 def _conflicts_for(ws, team_id: int, day: int, slot: int) -> list:
     """Integrantes da equipe ocupados (aula/outro) no dia/slot informado."""
     return _conflicts_for_cells(ws, team_id, [(day, slot)]).get((day, slot), [])
+
+
+def _schedule_duplicado(ws, team_id: int, day: int, slot: int, ignore_entry_id=None) -> bool:
+    """True se a equipe já tem outra entrada no mesmo dia/slot."""
+    duplicado = False
+    for entrada in get_schedule_entries_por_equipe(ws.id, team_id):
+        if entrada.day == day and entrada.slot == slot and entrada.id != ignore_entry_id:
+            duplicado = True
+    return duplicado
 
 
 def _normalizar_slots(raw) -> list | None:
@@ -393,6 +454,12 @@ def _normalizar_slots(raw) -> list | None:
 
 
 app = FastAPI(title="NoTimeToRelax")
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
+STATIC_DIR = os.path.join(BASE_DIR, "static")
+if os.path.isdir(STATIC_DIR):
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
 _ERRO_GENERICO_PAGE = (
@@ -480,7 +547,7 @@ async def ensure_db(request: Request, call_next):
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
     response.headers.setdefault(
         "Content-Security-Policy",
-        "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+        "default-src 'self'; script-src 'self'; "
         "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
         "font-src 'self' https://fonts.gstatic.com data:; "
         "img-src 'self' data: https:; connect-src 'self'",
@@ -488,13 +555,6 @@ async def ensure_db(request: Request, call_next):
     if not DEBUG:
         response.headers.setdefault("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
     return response
-
-
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
-
-
-# ─── Frontend ────────────────────────────────────────────────────────────────
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -509,6 +569,12 @@ async def landing(request: Request, erro: str = ""):
             "erro": erro,
         },
     )
+
+
+# ─── Frontend ────────────────────────────────────────────────────────────────
+
+
+# (home route defined below)
 
 
 # ─── Google OAuth ────────────────────────────────────────────────────────────
@@ -627,6 +693,7 @@ async def dashboard(request: Request, slug: str):
             "members": [m.to_dict() for m in members],
             "user": user.to_dict() if user else None,
             "slots": SLOTS,
+            "active": "disponibilidade",
         },
     )
 
@@ -649,6 +716,40 @@ async def workspace_login(request: Request, slug: str):
     )
 
 
+@app.get("/workspace/{slug}/home", response_class=HTMLResponse)
+async def home_page(request: Request, slug: str):
+    ws = get_workspace(slug)
+    if not ws:
+        return templates.TemplateResponse(
+            request=request, name="landing.html", context={"erro": "Workspace não encontrado."}
+        )
+    if not _require_google(request):
+        return RedirectResponse(url=f"/auth/google/login?next={urllib.parse.quote(f'/workspace/{slug}/home')}", status_code=302)
+    if not _require_auth(request, ws):
+        return RedirectResponse(url=f"/workspace/{slug}/login", status_code=302)
+    members = get_members(ws.id)
+    user = _get_current_user(request)
+    linked = user is not None and any(m.user_id == user.id for m in members)
+    first_name = ""
+    if user is not None and user.google_name:
+        partes = user.google_name.strip().split()
+        if partes:
+            first_name = partes[0]
+    dashboard_metrics = projects_db.get_workspace_dashboard_metrics(ws.id)
+    return templates.TemplateResponse(
+        request=request,
+        name="home.html",
+        context={
+            "workspace": ws.to_dict(),
+            "user": user.to_dict() if user else None,
+            "members": [m.to_dict() for m in members],
+            "member_count": len(members),
+            "linked": linked,
+            "first_name": first_name,
+            "metrics": dashboard_metrics,
+            "active": "home",
+        },
+    )
 @app.get("/workspace/{slug}/upload", response_class=HTMLResponse)
 async def upload_page(request: Request, slug: str):
     ws = get_workspace(slug)
@@ -665,6 +766,7 @@ async def upload_page(request: Request, slug: str):
         request=request, name="upload.html", context={
             "workspace": ws.to_dict(),
             "user_name": user.google_name if user else "",
+            "active": "upload",
         }
     )
 
@@ -702,6 +804,7 @@ async def escala_page(request: Request, slug: str):
             "admins": _admins_payload(ws),
             "leading_team_ids": sorted(get_leading_team_ids(ws.id, uid)) if uid else [],
             "slots": SLOTS,
+            "active": "escala",
         },
     )
     # Evita que o navegador sirva uma versão antiga da página (JS/CSS) após
@@ -827,7 +930,10 @@ async def api_upload(
         if len(content) > 10 * 1024 * 1024:
             return JSONResponse({"erro": "Arquivo muito grande. Máximo 10 MB."}, status_code=400)
 
-        dados = extrair_de_pdf_bytes(content)
+        dados = await asyncio.wait_for(
+            asyncio.to_thread(extrair_de_pdf_bytes, content),
+            timeout=PDF_PARSE_TIMEOUT,
+        )
 
         if dados is None:
             return JSONResponse(
@@ -848,6 +954,12 @@ async def api_upload(
 
         return JSONResponse(member.to_dict())
 
+    except asyncio.TimeoutError:
+        logger.warning("Timeout ao extrair PDF")
+        return JSONResponse(
+            {"erro": "O PDF demorou demais para ser processado. Tente um arquivo menor."},
+            status_code=408,
+        )
     except Exception:
         logger.exception("Falha no upload do PDF")
         return JSONResponse({"erro": "Erro interno ao processar o arquivo."}, status_code=500)
@@ -988,6 +1100,12 @@ async def api_remove_member(request: Request, slug: str, member_id: int):
     if not _require_google(request):
         return JSONResponse({"erro": "Faça login com Google."}, status_code=401)
     if not _require_auth(request, ws):
+        return JSONResponse({"erro": "Acesso negado."}, status_code=403)
+    user_id = _current_user_id(request)
+    member = get_member(member_id)
+    if member is None or member.workspace_id != ws.id:
+        return JSONResponse({"erro": "Membro não encontrado."}, status_code=404)
+    if not _can_delete_member(ws, member, user_id):
         return JSONResponse({"erro": "Acesso negado."}, status_code=403)
     ok = remove_member(member_id, ws.id)
     if not ok:
@@ -1223,6 +1341,11 @@ async def api_add_schedule_entry(request: Request, slug: str):
     task = body.get("task", "")
     if not isinstance(task, str):
         task = ""
+    if _schedule_duplicado(ws, team_id, day, slot):
+        return JSONResponse(
+            {"erro": "Esta equipe já está escalada neste horário."},
+            status_code=409,
+        )
     conflicts = _conflicts_for(ws, team_id, day, slot)
     if conflicts and not bool(body.get("force")):
         return JSONResponse(
@@ -1244,12 +1367,34 @@ async def api_add_schedule_bulk(request: Request, slug: str):
         return err
     user_id = _current_user_id(request)
     body = await request.json()
-    team_id = _coerce_int(body.get("team_id"))
-    team = get_team(team_id) if team_id is not None else None
-    if not team or team.workspace_id != ws.id:
+
+    # Aceita tanto `team_id` (contrato antigo) quanto `team_ids` (várias equipes
+    # no mesmo bloco de horário). A ordem é preservada e duplicatas são removidas.
+    team_ids: list[int] = []
+    team_ids_raw = body.get("team_ids")
+    if isinstance(team_ids_raw, list):
+        for raw in team_ids_raw:
+            tid = _coerce_int(raw)
+            if tid is not None and tid not in team_ids:
+                team_ids.append(tid)
+    if not team_ids:
+        tid = _coerce_int(body.get("team_id"))
+        if tid is not None:
+            team_ids.append(tid)
+    if not team_ids:
         return JSONResponse({"erro": "Equipe não encontrada."}, status_code=404)
-    if not _can_manage_team(ws, team, user_id):
-        return JSONResponse({"erro": "Você não pode editar esta equipe."}, status_code=403)
+
+    teams = []
+    for tid in team_ids:
+        team = get_team(tid)
+        if not team or team.workspace_id != ws.id:
+            return JSONResponse({"erro": "Equipe não encontrada."}, status_code=404)
+        if not _can_manage_team(ws, team, user_id):
+            return JSONResponse(
+                {"erro": f"Você não pode editar a equipe {team.name}."},
+                status_code=403,
+            )
+        teams.append(team)
 
     status = body.get("status", "planejado")
     if status not in SCHEDULE_STATUSES:
@@ -1275,17 +1420,28 @@ async def api_add_schedule_bulk(request: Request, slug: str):
     if not cells:
         return JSONResponse({"erro": "Horários inválidos."}, status_code=400)
 
-    existing = {
-        (e.day, e.slot) for e in get_schedule_entries_por_equipe(ws.id, team_id)
-    }
-    new_cells = sorted(c for c in cells if c not in existing)
+    # Duplicatas são avaliadas por equipe: a mesma célula pode ter equipes
+    # diferentes, mas a mesma equipe não é inserida duas vezes no mesmo horário.
+    novas_por_equipe: dict[int, list] = {}
+    total_pedidos = 0
+    for tid in team_ids:
+        existing = {
+            (e.day, e.slot) for e in get_schedule_entries_por_equipe(ws.id, tid)
+        }
+        novas = sorted(c for c in cells if c not in existing)
+        novas_por_equipe[tid] = novas
+        total_pedidos += len(cells)
 
-    # Calcula busy uma vez e reutiliza em _conflicts_for_cells
+    # Calcula busy uma vez e reutiliza para todas as equipes/células.
     members_dict = {m.id: m for m in get_members(ws.id)}
     busy = _busy_por_membro(members_dict)
-
-    # Conflitos de todas as células em uma só passada ao banco.
-    conflict_map = _conflicts_for_cells(ws, team_id, new_cells, busy=busy)
+    conflict_map: dict = {}
+    for team in teams:
+        conflitos_equipe = _conflitos_para_equipes(
+            ws, [team.id], novas_por_equipe.get(team.id, []),
+            busy=busy, members=members_dict,
+        )
+        conflict_map.update(conflitos_equipe)
     conflicts_map: dict[int, dict] = {}
     for conflitos in conflict_map.values():
         for c in conflitos:
@@ -1297,21 +1453,32 @@ async def api_add_schedule_bulk(request: Request, slug: str):
                 "erro": "Há integrantes ocupados em horários selecionados.",
                 "conflicts": conflicts,
                 "needs_confirm": True,
-                "cells": len(new_cells),
+                "cells": len(cells),
             },
             status_code=409,
         )
 
-    # INSERT em lote: uma ida ao banco para todas as células.
-    created = add_schedule_entries_bulk(
-        ws.id, team_id, new_cells, task=task, status=status, created_by_user_id=user_id
+    # INSERT único para todas as equipes/células: se qualquer entrada falhar,
+    # nenhuma é gravada (atomicidade entre as equipes do mesmo bloco).
+    entradas = [
+        (team.id, day, slot)
+        for team in teams
+        for (day, slot) in novas_por_equipe.get(team.id, [])
+    ]
+    criadas = add_schedule_entries_bulk_times(
+        ws.id, entradas, task=task, status=status,
+        created_by_user_id=user_id,
     )
-    for entry in created:
-        entry["conflicts"] = conflict_map.get((entry["day"], entry["slot"]), [])
+    created = []
+    for entry in criadas:
+        entry["conflicts"] = conflict_map.get(
+            (entry["team_id"], entry["day"], entry["slot"]), []
+        )
+        created.append(entry)
     return JSONResponse(
         {
             "created": len(created),
-            "skipped": len(cells) - len(created),
+            "skipped": total_pedidos - len(created),
             "conflicts": conflicts,
             "entries": created,
         }
@@ -1361,6 +1528,11 @@ async def api_update_schedule_entry(request: Request, slug: str, entry_id: int):
 
     task = body.get("task") if isinstance(body.get("task"), str) else None
 
+    if _schedule_duplicado(ws, team_id, day, slot, ignore_entry_id=entry_id):
+        return JSONResponse(
+            {"erro": "Esta equipe já está escalada neste horário."},
+            status_code=409,
+        )
     conflicts = _conflicts_for(ws, team_id, day, slot)
     if conflicts and not bool(body.get("force")):
         return JSONResponse(
@@ -1510,3 +1682,858 @@ async def api_claim_workspace(request: Request, slug: str):
             {"erro": "Este workspace já tem um criador."}, status_code=409
         )
     return JSONResponse(ws.to_dict())
+
+
+# ─── Projetos: página e API ──────────────────────────────────────────────────
+
+
+def _projetos_admin_ok(ws, user_id) -> bool:
+    """Admin do workspace; o modo demo só vale com DEBUG=1 explícito."""
+    return _is_admin(ws, user_id) or (DEBUG and not GOOGLE_CLIENT_ID and user_id is None)
+
+
+def _can_manage_space(ws, user_id, space_id: int) -> bool:
+    """Verifica se o usuário é Admin Global ou Gerente deste Setor específico."""
+    if _projetos_admin_ok(ws, user_id):
+        return True
+    return bool(user_id and projects_db.is_space_lead(space_id, user_id, ws.id))
+
+
+def _projetos_filtros(request: Request) -> dict:
+    params = request.query_params
+    sprint = params.get("sprint")
+    sprint_id = None
+    if sprint == "none":
+        sprint_id = "none"
+    else:
+        sprint_id = _coerce_int(params.get("sprint_id"))
+    return {
+        "assignee_type": params.get("assignee_type") or None,
+        "assignee_id": _coerce_int(params.get("assignee_id")),
+        "label_id": _coerce_int(params.get("label_id")),
+        "sprint_id": sprint_id,
+        "priority": params.get("priority") or None,
+        "search": params.get("search") or "",
+    }
+
+
+@app.get("/workspace/{slug}/projetos", response_class=HTMLResponse)
+async def projetos_page(request: Request, slug: str):
+    ws = get_workspace(slug)
+    if not ws:
+        return templates.TemplateResponse(
+            request=request, name="landing.html", context={"erro": "Workspace não encontrado."}
+        )
+    if not _require_google(request):
+        return RedirectResponse(
+            url=f"/auth/google/login?next={urllib.parse.quote(f'/workspace/{slug}/projetos')}",
+            status_code=302,
+        )
+    if not _require_auth(request, ws):
+        return RedirectResponse(url=f"/workspace/{slug}/login", status_code=302)
+    user = _get_current_user(request)
+    uid = user.id if user else None
+    snapshot = carregar_snapshot_workspace(ws.id)
+    members_dict = snapshot[0]
+    response = templates.TemplateResponse(
+        request=request,
+        name="projetos.html",
+        context={
+            "workspace": ws.to_dict(),
+            "user": user.to_dict() if user else None,
+            "is_admin": _projetos_admin_ok(ws, uid),
+            "spaces": projects_db.list_spaces(ws.id),
+            "projects": projects_db.list_projects(ws.id),
+            "labels": projects_db.list_labels(ws.id),
+            "members": [m.to_dict() for m in members_dict.values()],
+            "teams": _teams_payload(ws, snapshot),
+            "slots": SLOTS,
+            "debug": DEBUG,
+            "active": "projetos",
+        },
+    )
+    response.headers["Cache-Control"] = "no-store, must-revalidate"
+    response.headers["Pragma"] = "no-cache"
+    return response
+
+
+# ─── Espaços (Setores) API ───────────────────────────────────────────────────
+
+
+@app.get("/api/workspace/{slug}/spaces")
+async def api_list_spaces(request: Request, slug: str):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    incluir = request.query_params.get("archived") == "1"
+    return JSONResponse(projects_db.list_spaces(ws.id, incluir_arquivados=incluir))
+
+
+@app.post("/api/workspace/{slug}/spaces")
+async def api_create_space(request: Request, slug: str):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    if not _projetos_admin_ok(ws, user_id):
+        return JSONResponse({"erro": "Apenas o criador e co-donos podem criar setores."}, status_code=403)
+    body = await request.json()
+    espaco = projects_db.create_space(
+        ws.id,
+        name=body.get("name", ""),
+        description=body.get("description", ""),
+        color=body.get("color"),
+        icon=body.get("icon", "📂"),
+        actor_user_id=user_id,
+    )
+    if not espaco:
+        return JSONResponse({"erro": "Nome do setor é obrigatório."}, status_code=400)
+    return JSONResponse(espaco)
+
+
+@app.get("/api/workspace/{slug}/spaces/{space_id}")
+async def api_get_space(request: Request, slug: str, space_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    espaco = projects_db.get_space(space_id, ws.id)
+    if not espaco:
+        return JSONResponse({"erro": "Setor não encontrado."}, status_code=404)
+    return JSONResponse(espaco)
+
+
+@app.patch("/api/workspace/{slug}/spaces/{space_id}")
+async def api_update_space(request: Request, slug: str, space_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    if not _can_manage_space(ws, user_id, space_id):
+        return JSONResponse({"erro": "Apenas administradores ou o gerente deste setor podem editá-lo."}, status_code=403)
+    body = await request.json()
+    espaco = projects_db.update_space(space_id, ws.id, body, actor_user_id=user_id)
+    if not espaco:
+        return JSONResponse({"erro": "Setor não encontrado."}, status_code=404)
+    return JSONResponse(espaco)
+
+
+@app.delete("/api/workspace/{slug}/spaces/{space_id}")
+async def api_delete_space(request: Request, slug: str, space_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    if not _projetos_admin_ok(ws, user_id):
+        return JSONResponse({"erro": "Apenas o criador e co-donos podem apagar setores."}, status_code=403)
+    if not projects_db.delete_space(space_id, ws.id, actor_user_id=user_id):
+        return JSONResponse({"erro": "Setor não encontrado."}, status_code=404)
+    return JSONResponse({"ok": True})
+
+
+@app.get("/api/workspace/{slug}/spaces/{space_id}/members")
+async def api_list_space_members(request: Request, slug: str, space_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    return JSONResponse(projects_db.list_space_members(space_id, ws.id))
+
+
+@app.post("/api/workspace/{slug}/spaces/{space_id}/members")
+async def api_add_space_member(request: Request, slug: str, space_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    if not _can_manage_space(ws, user_id, space_id):
+        return JSONResponse({"erro": "Apenas administradores ou o gerente deste setor podem gerenciar sua equipe."}, status_code=403)
+    body = await request.json()
+    member_id = _coerce_int(body.get("member_id"))
+    if not member_id:
+        return JSONResponse({"erro": "ID do membro é obrigatório."}, status_code=400)
+    is_lead = bool(body.get("is_lead", False))
+    res, erro = projects_db.add_space_member(space_id, ws.id, member_id, is_lead=is_lead, actor_user_id=user_id)
+    if erro:
+        return JSONResponse({"erro": erro}, status_code=400)
+    return JSONResponse(res)
+
+
+@app.delete("/api/workspace/{slug}/spaces/{space_id}/members/{member_id}")
+async def api_remove_space_member(request: Request, slug: str, space_id: int, member_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    if not _can_manage_space(ws, user_id, space_id):
+        return JSONResponse({"erro": "Apenas administradores ou o gerente deste setor podem gerenciar sua equipe."}, status_code=403)
+    if not projects_db.remove_space_member(space_id, ws.id, member_id, actor_user_id=user_id):
+        return JSONResponse({"erro": "Membro não encontrado neste setor."}, status_code=404)
+    return JSONResponse({"ok": True})
+
+
+@app.get("/api/workspace/{slug}/spaces/{space_id}/board")
+async def api_get_space_board(request: Request, slug: str, space_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    board = projects_db.get_space_board(space_id, ws.id, filtros=_projetos_filtros(request))
+    if not board:
+        return JSONResponse({"erro": "Setor não encontrado."}, status_code=404)
+    return JSONResponse(board)
+
+
+@app.get("/api/workspace/{slug}/spaces/{space_id}/backlog")
+async def api_get_space_backlog(request: Request, slug: str, space_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    backlog = projects_db.get_space_backlog(space_id, ws.id, filtros=_projetos_filtros(request))
+    return JSONResponse(backlog)
+
+
+# ─── Projetos API ────────────────────────────────────────────────────────────
+
+
+
+@app.get("/api/workspace/{slug}/projects")
+async def api_list_projects(request: Request, slug: str):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    incluir = request.query_params.get("archived") == "1"
+    space_id = _coerce_int(request.query_params.get("space_id"))
+    return JSONResponse(projects_db.list_projects(ws.id, space_id=space_id, incluir_arquivados=incluir))
+
+
+@app.post("/api/workspace/{slug}/projects")
+async def api_create_project(request: Request, slug: str):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    if not _projetos_admin_ok(ws, user_id):
+        return JSONResponse({"erro": "Apenas administradores podem criar projetos."}, status_code=403)
+    body = await request.json()
+    space_id = _coerce_int(body.get("space_id"))
+    projeto = projects_db.create_project(
+        ws.id,
+        body.get("name", ""),
+        body.get("description", ""),
+        space_id=space_id,
+        actor_user_id=user_id,
+    )
+    if not projeto:
+        return JSONResponse({"erro": "Nome do projeto é obrigatório."}, status_code=400)
+    return JSONResponse(projeto)
+
+
+
+@app.get("/api/workspace/{slug}/projects/{project_id}")
+async def api_get_project(request: Request, slug: str, project_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    projeto = projects_db.get_project(project_id, ws.id)
+    if not projeto:
+        return JSONResponse({"erro": "Projeto não encontrado."}, status_code=404)
+    projeto["columns"] = projects_db.list_columns(project_id)
+    projeto["labels"] = projects_db.list_labels(ws.id)
+    projeto["sprints"] = projects_db.list_sprints(project_id, ws.id)
+    return JSONResponse(projeto)
+
+
+@app.patch("/api/workspace/{slug}/projects/{project_id}")
+async def api_update_project(request: Request, slug: str, project_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    if not _projetos_admin_ok(ws, user_id):
+        return JSONResponse({"erro": "Apenas administradores podem editar projetos."}, status_code=403)
+    body = await request.json()
+    projeto = projects_db.update_project(project_id, ws.id, body, actor_user_id=user_id)
+    if not projeto:
+        return JSONResponse({"erro": "Projeto não encontrado."}, status_code=404)
+    return JSONResponse(projeto)
+
+
+@app.delete("/api/workspace/{slug}/projects/{project_id}")
+async def api_delete_project(request: Request, slug: str, project_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    if not _projetos_admin_ok(ws, user_id):
+        return JSONResponse({"erro": "Apenas administradores podem apagar projetos."}, status_code=403)
+    if not projects_db.delete_project(project_id, ws.id, actor_user_id=user_id):
+        return JSONResponse({"erro": "Projeto não encontrado."}, status_code=404)
+    return JSONResponse({"ok": True})
+
+
+@app.get("/api/workspace/{slug}/projects/{project_id}/board")
+async def api_project_board(request: Request, slug: str, project_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    dados = projects_db.get_board(project_id, ws.id, _projetos_filtros(request))
+    if dados is None:
+        return JSONResponse({"erro": "Projeto não encontrado."}, status_code=404)
+    return JSONResponse(dados)
+
+
+@app.get("/api/workspace/{slug}/projects/{project_id}/backlog")
+async def api_project_backlog(request: Request, slug: str, project_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    dados = projects_db.get_backlog(project_id, ws.id, _projetos_filtros(request))
+    if dados is None:
+        return JSONResponse({"erro": "Projeto não encontrado."}, status_code=404)
+    return JSONResponse(dados)
+
+
+@app.get("/api/workspace/{slug}/projects/{project_id}/metrics")
+async def api_project_metrics(request: Request, slug: str, project_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    dias = _coerce_int(request.query_params.get("days"))
+    if dias is None:
+        dias = 14
+    if dias < 1 or dias > MAX_METRICS_DAYS:
+        return JSONResponse(
+            {"erro": f"O parâmetro days deve estar entre 1 e {MAX_METRICS_DAYS}."},
+            status_code=400,
+        )
+    dados = projects_db.get_project_metrics(project_id, ws.id, days=dias)
+    if dados is None:
+        return JSONResponse({"erro": "Projeto não encontrado."}, status_code=404)
+    return JSONResponse(dados)
+
+
+@app.get("/api/workspace/{slug}/projects/{project_id}/activity")
+async def api_project_activity(request: Request, slug: str, project_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    if not projects_db.get_project(project_id, ws.id):
+        return JSONResponse({"erro": "Projeto não encontrado."}, status_code=404)
+    limite = _coerce_int(request.query_params.get("limit")) or 50
+    return JSONResponse(projects_db.list_activity(ws.id, project_id=project_id, limit=limite))
+
+
+# ─── Colunas ────────────────────────────────────────────────────────────────
+
+
+@app.post("/api/workspace/{slug}/projects/{project_id}/columns")
+async def api_create_column(request: Request, slug: str, project_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    if not _projetos_admin_ok(ws, user_id):
+        return JSONResponse({"erro": "Apenas administradores podem criar colunas."}, status_code=403)
+    body = await request.json()
+    coluna = projects_db.create_column(
+        project_id, ws.id, body.get("name", ""),
+        wip_limit=body.get("wip_limit"), is_done=bool(body.get("is_done")),
+        actor_user_id=user_id,
+    )
+    if not coluna:
+        return JSONResponse({"erro": "Nome da coluna é obrigatório."}, status_code=400)
+    return JSONResponse(coluna)
+
+
+@app.patch("/api/workspace/{slug}/projects/{project_id}/columns/{column_id}")
+async def api_update_column(request: Request, slug: str, project_id: int, column_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    if not _projetos_admin_ok(ws, user_id):
+        return JSONResponse({"erro": "Apenas administradores podem editar colunas."}, status_code=403)
+    body = await request.json()
+    coluna = projects_db.update_column(column_id, project_id, ws.id, body, actor_user_id=user_id)
+    if not coluna:
+        return JSONResponse({"erro": "Coluna não encontrada."}, status_code=404)
+    return JSONResponse(coluna)
+
+
+@app.delete("/api/workspace/{slug}/projects/{project_id}/columns/{column_id}")
+async def api_delete_column(request: Request, slug: str, project_id: int, column_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    if not _projetos_admin_ok(ws, user_id):
+        return JSONResponse({"erro": "Apenas administradores podem apagar colunas."}, status_code=403)
+    if not projects_db.delete_column(column_id, project_id, ws.id, actor_user_id=user_id):
+        return JSONResponse({"erro": "Coluna não encontrada."}, status_code=404)
+    return JSONResponse({"ok": True})
+
+
+# ─── Labels ─────────────────────────────────────────────────────────────────
+
+
+@app.get("/api/workspace/{slug}/labels")
+async def api_list_labels(request: Request, slug: str):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    return JSONResponse(projects_db.list_labels(ws.id))
+
+
+@app.post("/api/workspace/{slug}/labels")
+async def api_create_label(request: Request, slug: str):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    if not _projetos_admin_ok(ws, user_id):
+        return JSONResponse({"erro": "Apenas administradores podem criar labels."}, status_code=403)
+    body = await request.json()
+    label = projects_db.create_label(
+        ws.id, body.get("name", ""), body.get("color"), actor_user_id=user_id
+    )
+    if not label:
+        return JSONResponse({"erro": "Nome inválido ou label já existe."}, status_code=400)
+    return JSONResponse(label)
+
+
+@app.patch("/api/workspace/{slug}/labels/{label_id}")
+async def api_update_label(request: Request, slug: str, label_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    if not _projetos_admin_ok(ws, user_id):
+        return JSONResponse({"erro": "Apenas administradores podem editar labels."}, status_code=403)
+    body = await request.json()
+    label = projects_db.update_label(label_id, ws.id, body, actor_user_id=user_id)
+    if not label:
+        return JSONResponse({"erro": "Label não encontrada."}, status_code=404)
+    return JSONResponse(label)
+
+
+@app.delete("/api/workspace/{slug}/labels/{label_id}")
+async def api_delete_label(request: Request, slug: str, label_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    if not _projetos_admin_ok(ws, user_id):
+        return JSONResponse({"erro": "Apenas administradores podem apagar labels."}, status_code=403)
+    if not projects_db.delete_label(label_id, ws.id):
+        return JSONResponse({"erro": "Label não encontrada."}, status_code=404)
+    return JSONResponse({"ok": True})
+
+
+# ─── Sprints ────────────────────────────────────────────────────────────────
+
+
+@app.get("/api/workspace/{slug}/projects/{project_id}/sprints")
+async def api_list_sprints(request: Request, slug: str, project_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    return JSONResponse(projects_db.list_sprints(project_id, ws.id))
+
+
+@app.post("/api/workspace/{slug}/projects/{project_id}/sprints")
+async def api_create_sprint(request: Request, slug: str, project_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    if not _projetos_admin_ok(ws, user_id):
+        return JSONResponse({"erro": "Apenas administradores podem criar sprints."}, status_code=403)
+    body = await request.json()
+    sprint = projects_db.create_sprint(
+        project_id, ws.id, body.get("name", ""), body.get("goal", ""),
+        starts_on=body.get("starts_on"), ends_on=body.get("ends_on"),
+        actor_user_id=user_id,
+    )
+    if not sprint:
+        return JSONResponse({"erro": "Dados da sprint inválidos."}, status_code=400)
+    return JSONResponse(sprint)
+
+
+@app.patch("/api/workspace/{slug}/projects/{project_id}/sprints/{sprint_id}")
+async def api_update_sprint(request: Request, slug: str, project_id: int, sprint_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    if not _projetos_admin_ok(ws, user_id):
+        return JSONResponse({"erro": "Apenas administradores podem editar sprints."}, status_code=403)
+    body = await request.json()
+    sprint = projects_db.update_sprint(sprint_id, project_id, ws.id, body, actor_user_id=user_id)
+    if not sprint:
+        return JSONResponse({"erro": "Sprint não encontrada ou dados inválidos."}, status_code=404)
+    return JSONResponse(sprint)
+
+
+@app.post("/api/workspace/{slug}/projects/{project_id}/sprints/{sprint_id}/start")
+async def api_start_sprint(request: Request, slug: str, project_id: int, sprint_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    if not _projetos_admin_ok(ws, user_id):
+        return JSONResponse({"erro": "Apenas administradores podem iniciar sprints."}, status_code=403)
+    sprint = projects_db.start_sprint(sprint_id, project_id, ws.id, actor_user_id=user_id)
+    if not sprint:
+        return JSONResponse({"erro": "Sprint não encontrada ou já encerrada."}, status_code=404)
+    return JSONResponse(sprint)
+
+
+@app.post("/api/workspace/{slug}/projects/{project_id}/sprints/{sprint_id}/close")
+async def api_close_sprint(request: Request, slug: str, project_id: int, sprint_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    if not _projetos_admin_ok(ws, user_id):
+        return JSONResponse({"erro": "Apenas administradores podem encerrar sprints."}, status_code=403)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    destino = _coerce_int(body.get("move_to_sprint_id"))
+    sprint = projects_db.close_sprint(
+        sprint_id, project_id, ws.id, move_to_sprint_id=destino, actor_user_id=user_id
+    )
+    if not sprint:
+        return JSONResponse({"erro": "Sprint não encontrada ou já encerrada."}, status_code=404)
+    return JSONResponse(sprint)
+
+
+# ─── Tarefas ────────────────────────────────────────────────────────────────
+
+
+@app.post("/api/workspace/{slug}/projects/{project_id}/tasks")
+async def api_create_task(request: Request, slug: str, project_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    body = await request.json()
+    tarefa, erro = projects_db.create_task(project_id, ws.id, body, actor_user_id=user_id)
+    if erro:
+        return JSONResponse({"erro": erro}, status_code=400)
+    return JSONResponse(tarefa)
+
+
+@app.get("/api/workspace/{slug}/tasks/{task_id}")
+async def api_get_task(request: Request, slug: str, task_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    tarefa = projects_db.get_task_detail(task_id, ws.id)
+    if not tarefa:
+        return JSONResponse({"erro": "Tarefa não encontrada."}, status_code=404)
+    return JSONResponse(tarefa)
+
+
+@app.patch("/api/workspace/{slug}/tasks/{task_id}")
+async def api_update_task(request: Request, slug: str, task_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    body = await request.json()
+    tarefa, erro = projects_db.update_task(task_id, ws.id, body, actor_user_id=user_id)
+    if erro == "conflict":
+        return JSONResponse(
+            {"erro": "A tarefa foi alterada por outra pessoa. Recarregue e tente de novo.", "conflict": True},
+            status_code=409,
+        )
+    if erro:
+        status = 404 if erro == "Tarefa não encontrada." else 400
+        return JSONResponse({"erro": erro}, status_code=status)
+    return JSONResponse(tarefa)
+
+
+@app.delete("/api/workspace/{slug}/tasks/{task_id}")
+async def api_delete_task(request: Request, slug: str, task_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    if not projects_db.delete_task(task_id, ws.id, actor_user_id=user_id):
+        return JSONResponse({"erro": "Tarefa não encontrada."}, status_code=404)
+    return JSONResponse({"ok": True})
+
+
+@app.post("/api/workspace/{slug}/tasks/{task_id}/move")
+async def api_move_task(request: Request, slug: str, task_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    body = await request.json()
+    tarefa, erro = projects_db.move_task(task_id, ws.id, body, actor_user_id=user_id)
+    if erro == "conflict":
+        return JSONResponse(
+            {"erro": "A tarefa foi alterada por outra pessoa. Recarregue e tente de novo.", "conflict": True},
+            status_code=409,
+        )
+    if erro:
+        status = 404 if erro == "Tarefa não encontrada." else 400
+        return JSONResponse({"erro": erro}, status_code=status)
+    return JSONResponse(tarefa)
+
+
+@app.post("/api/workspace/{slug}/tasks/{task_id}/comments")
+async def api_add_comment(request: Request, slug: str, task_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    body = await request.json()
+    comentario, erro = projects_db.add_comment(
+        task_id, ws.id, body.get("body", ""), actor_user_id=user_id
+    )
+    if erro:
+        status = 404 if erro == "Tarefa não encontrada." else 400
+        return JSONResponse({"erro": erro}, status_code=status)
+    return JSONResponse(comentario)
+
+
+@app.post("/api/workspace/{slug}/tasks/{task_id}/links")
+async def api_add_task_link(request: Request, slug: str, task_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    body = await request.json()
+    link, erro = projects_db.add_task_link(
+        task_id, ws.id, body.get("title", ""), body.get("url", ""), actor_user_id=user_id
+    )
+    if erro:
+        status = 404 if erro == "Tarefa não encontrada." else 400
+        return JSONResponse({"erro": erro}, status_code=status)
+    return JSONResponse(link)
+
+
+@app.delete("/api/workspace/{slug}/tasks/{task_id}/links/{link_id}")
+async def api_delete_task_link(request: Request, slug: str, task_id: int, link_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    if not projects_db.delete_task_link(link_id, task_id, ws.id):
+        return JSONResponse({"erro": "Link não encontrado."}, status_code=404)
+    return JSONResponse({"ok": True})
+
+
+@app.post("/api/workspace/{slug}/tasks/{task_id}/checklist")
+async def api_add_checklist(request: Request, slug: str, task_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    body = await request.json()
+    item = projects_db.add_checklist_item(
+        task_id, ws.id, body.get("text", ""), actor_user_id=user_id
+    )
+    if not item:
+        return JSONResponse({"erro": "Texto é obrigatório ou tarefa não encontrada."}, status_code=400)
+    return JSONResponse(item)
+
+
+@app.patch("/api/workspace/{slug}/tasks/{task_id}/checklist/{item_id}")
+async def api_update_checklist(request: Request, slug: str, task_id: int, item_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    body = await request.json()
+    item = projects_db.update_checklist_item(item_id, task_id, ws.id, body)
+    if not item:
+        return JSONResponse({"erro": "Item não encontrado."}, status_code=404)
+    return JSONResponse(item)
+
+
+@app.delete("/api/workspace/{slug}/tasks/{task_id}/checklist/{item_id}")
+async def api_delete_checklist(request: Request, slug: str, task_id: int, item_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    if not projects_db.delete_checklist_item(item_id, task_id, ws.id):
+        return JSONResponse({"erro": "Item não encontrado."}, status_code=404)
+    return JSONResponse({"ok": True})
+
+
+@app.put("/api/workspace/{slug}/tasks/{task_id}/labels")
+async def api_set_task_labels(request: Request, slug: str, task_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    body = await request.json()
+    tarefa, erro = projects_db.set_task_labels(
+        task_id, ws.id, body.get("label_ids", []), actor_user_id=user_id
+    )
+    if erro:
+        status = 404 if erro == "Tarefa não encontrada." else 400
+        return JSONResponse({"erro": erro}, status_code=status)
+    return JSONResponse(tarefa)
+
+
+@app.post("/api/workspace/{slug}/tasks/{task_id}/dependencies")
+async def api_add_dependency(request: Request, slug: str, task_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    body = await request.json()
+    depends_on = _coerce_int(body.get("depends_on_task_id"))
+    if depends_on is None:
+        return JSONResponse({"erro": "Tarefa de dependência inválida."}, status_code=400)
+    dados, erro = projects_db.add_dependency(task_id, depends_on, ws.id, actor_user_id=user_id)
+    if erro:
+        status = 404 if erro == "Tarefa não encontrada." else 400
+        return JSONResponse({"erro": erro}, status_code=status)
+    return JSONResponse(dados)
+
+
+@app.delete("/api/workspace/{slug}/tasks/{task_id}/dependencies/{depends_on}")
+async def api_remove_dependency(request: Request, slug: str, task_id: int, depends_on: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    if not projects_db.remove_dependency(task_id, depends_on, ws.id):
+        return JSONResponse({"erro": "Dependência não encontrada."}, status_code=404)
+    return JSONResponse({"ok": True})
+
+
+@app.post("/api/workspace/{slug}/tasks/{task_id}/schedule")
+async def api_link_task_schedule(request: Request, slug: str, task_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    body = await request.json()
+    entry_id = _coerce_int(body.get("entry_id"))
+    if entry_id is not None:
+        dados, erro = projects_db.link_schedule_entry(
+            task_id, entry_id, ws.id, actor_user_id=user_id
+        )
+    else:
+        dados, erro = projects_db.create_schedule_for_task(
+            task_id, ws.id, _coerce_int(body.get("team_id")),
+            _coerce_int(body.get("day")), _coerce_int(body.get("slot")),
+            actor_user_id=user_id,
+        )
+    if erro:
+        status = 404 if "não encontrad" in erro else 400
+        return JSONResponse({"erro": erro}, status_code=status)
+    return JSONResponse(dados)
+
+
+@app.delete("/api/workspace/{slug}/tasks/{task_id}/schedule/{entry_id}")
+async def api_unlink_task_schedule(request: Request, slug: str, task_id: int, entry_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    if not projects_db.unlink_schedule_entry(task_id, entry_id, ws.id):
+        return JSONResponse({"erro": "Bloco não encontrado."}, status_code=404)
+    return JSONResponse({"ok": True})
+
+
+# ─── Notificações, automações e filtros salvos ──────────────────────────────
+
+
+@app.get("/api/workspace/{slug}/notifications")
+async def api_list_notifications(request: Request, slug: str):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    return JSONResponse(projects_db.list_notifications(ws.id, _current_user_id(request)))
+
+
+@app.post("/api/workspace/{slug}/notifications/{notification_id}/read")
+async def api_read_notification(request: Request, slug: str, notification_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    if not projects_db.mark_notification_read(notification_id, ws.id, _current_user_id(request)):
+        return JSONResponse({"erro": "Notificação não encontrada."}, status_code=404)
+    return JSONResponse({"ok": True})
+
+
+@app.get("/api/workspace/{slug}/projects/{project_id}/automations")
+async def api_list_automations(request: Request, slug: str, project_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    return JSONResponse(projects_db.list_automation_rules(project_id, ws.id))
+
+
+@app.post("/api/workspace/{slug}/projects/{project_id}/automations")
+async def api_create_automation(request: Request, slug: str, project_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    if not _projetos_admin_ok(ws, user_id):
+        return JSONResponse({"erro": "Apenas administradores podem criar automações."}, status_code=403)
+    body = await request.json()
+    erro_validacao = projects_db.validate_automation_payload(ws.id, body)
+    if erro_validacao:
+        return JSONResponse({"erro": erro_validacao}, status_code=400)
+    regra = projects_db.create_automation_rule(project_id, ws.id, body)
+    if not regra:
+        return JSONResponse({"erro": "Dados da automação inválidos."}, status_code=400)
+    return JSONResponse(regra)
+
+
+@app.patch("/api/workspace/{slug}/projects/{project_id}/automations/{rule_id}")
+async def api_update_automation(request: Request, slug: str, project_id: int, rule_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    if not _projetos_admin_ok(ws, user_id):
+        return JSONResponse({"erro": "Apenas administradores podem editar automações."}, status_code=403)
+    body = await request.json()
+    erro_validacao = projects_db.validate_automation_payload(ws.id, body, partial=True)
+    if erro_validacao:
+        return JSONResponse({"erro": erro_validacao}, status_code=400)
+    regra = projects_db.update_automation_rule(rule_id, project_id, ws.id, body)
+    if not regra:
+        return JSONResponse({"erro": "Automação não encontrada."}, status_code=404)
+    return JSONResponse(regra)
+
+
+@app.delete("/api/workspace/{slug}/projects/{project_id}/automations/{rule_id}")
+async def api_delete_automation(request: Request, slug: str, project_id: int, rule_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    if not _projetos_admin_ok(ws, user_id):
+        return JSONResponse({"erro": "Apenas administradores podem apagar automações."}, status_code=403)
+    if not projects_db.delete_automation_rule(rule_id, project_id, ws.id):
+        return JSONResponse({"erro": "Automação não encontrada."}, status_code=404)
+    return JSONResponse({"ok": True})
+
+
+@app.get("/api/workspace/{slug}/filters")
+async def api_list_filters(request: Request, slug: str):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    return JSONResponse(projects_db.list_saved_filters(ws.id, _current_user_id(request)))
+
+
+@app.post("/api/workspace/{slug}/filters")
+async def api_save_filter(request: Request, slug: str):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    body = await request.json()
+    filtro = projects_db.save_filter(
+        ws.id, _current_user_id(request), body.get("name", ""), body.get("query") or {}
+    )
+    if not filtro:
+        return JSONResponse({"erro": "Informe um nome e faça login para salvar filtros."}, status_code=400)
+    return JSONResponse(filtro)

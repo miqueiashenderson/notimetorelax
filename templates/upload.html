@@ -1,33 +1,12 @@
-<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Upload — {{ workspace.name }} — NoTimeToRelax</title>
+{% extends "base.html" %}
+{% block title %}Upload — {{ workspace.name }}{% endblock %}
+{% block head %}
 <style>
   @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 
-  :root{
-    --bg:        #161616;
-    --surface:   #1f1f1f;
-    --surface-2: #262626;
-    --line:      #3a3a3a;
-    --fg:        #f2f4f8;
-    --dim:       #8d8d8d;
-    --cyan:      #3ddbd9;
-    --green:     #42be65;
-    --magenta:   #ee5396;
-    --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-    --sans: 'Inter', -apple-system, 'Segoe UI', sans-serif;
-  }
-
   *{box-sizing:border-box;}
   body{
-    margin:0;
-    background:var(--bg);
-    color:var(--fg);
-    font-family:var(--sans);
-    padding:28px 20px 60px;
+    -webkit-font-smoothing:antialiased;
   }
   .wrap{max-width:580px;margin:0 auto;}
 
@@ -178,11 +157,11 @@
 
   footer{margin-top:32px;text-align:center;color:var(--dim);font-size:11px;font-family:var(--mono);}
 </style>
-</head>
-<body>
+{% endblock %}
+{% block content %}
 <div class="wrap">
   <header>
-    <p class="back"><a href="/workspace/{{ workspace.slug }}">&larr; Voltar ao dashboard</a></p>
+    <p class="back"><a href="/workspace/{{ workspace.slug }}/home">&larr; Voltar</a></p>
     <h1>Enviar comprovante</h1>
     <p class="sub">Escreva seu nome e faça upload do seu PDF de matrícula (comprovante SIGAA) para preencher os <b>seus</b> horários na grade da equipe.</p>
   </header>
@@ -192,7 +171,7 @@
     <input type="text" id="txtNome" placeholder="Ex.: Maria Silva" autocomplete="name" value="{{ user_name or '' }}">
   </div>
 
-  <div class="dropzone" id="dropzone">
+  <div class="dropzone" id="dropzone" data-slug="{{ workspace.slug }}">
     <div class="icon">&#128196;</div>
     <div class="text">Arraste o PDF aqui ou <b>clique para selecionar</b></div>
     <div class="hint">Apenas arquivos .pdf &middot; comprovante de matrícula SIGAA</div>
@@ -213,184 +192,18 @@
     <div class="aviso" id="aviso" style="display:none;"></div>
     <div class="actions">
       <button class="btn btn-primary" id="btnConfirmar">Confirmar e salvar</button>
-      <button class="btn btn-secondary" onclick="resetUpload()">Cancelar</button>
+      <button class="btn btn-secondary" id="btnCancelar">Cancelar</button>
     </div>
   </div>
 
   <div class="sucesso" id="sucesso" style="display:none;">
     <b>Pronto!</b> Seus horários foram salvos na grade.<br>
-    <a href="/workspace/{{ workspace.slug }}">Voltar ao dashboard</a>
+    <a href="/workspace/{{ workspace.slug }}/home">Voltar ao início</a>
   </div>
-
-  <footer>
-    <a href="/" style="color:var(--dim);text-decoration:none;">NoTimeToRelax</a>
-  </footer>
 </div>
 
-<script>
-function esc(s){
-  return String(s)
-    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
-    .replace(/"/g,'&quot;').replace(/'/g,'&#39;');
-}
-const dropzone = document.getElementById('dropzone');
-const fileInput = document.getElementById('fileInput');
-const erro = document.getElementById('erro');
-const preview = document.getElementById('preview');
-const sucesso = document.getElementById('sucesso');
-const btnConfirmar = document.getElementById('btnConfirmar');
-const txtNome = document.getElementById('txtNome');
-const aviso = document.getElementById('aviso');
-
-let extractedData = null;
-
-function normName(s){
-  return (s || '').trim().toLowerCase()
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]/g, '');
-}
-
-dropzone.addEventListener('click', () => fileInput.click());
-dropzone.addEventListener('dragover', e => { e.preventDefault(); dropzone.classList.add('dragover'); });
-dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
-dropzone.addEventListener('drop', e => {
-  e.preventDefault();
-  dropzone.classList.remove('dragover');
-  if(e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
-});
-fileInput.addEventListener('change', () => {
-  if(fileInput.files.length) handleFile(fileInput.files[0]);
-});
-
-function resetUpload(){
-  erro.style.display = 'none';
-  aviso.style.display = 'none';
-  preview.classList.remove('show');
-  sucesso.style.display = 'none';
-  dropzone.style.display = 'block';
-  dropzone.classList.remove('has-file');
-  fileInput.value = '';
-  extractedData = null;
-}
-
-async function handleFile(file){
-  if(!file.name.toLowerCase().endsWith('.pdf')){
-    showErro('Apenas arquivos PDF são aceitos.');
-    return;
-  }
-  if(!txtNome.value.trim()){
-    showErro('Digite seu nome antes de enviar o PDF.');
-    txtNome.focus();
-    return;
-  }
-
-  erro.style.display = 'none';
-  aviso.style.display = 'none';
-  preview.classList.remove('show');
-  sucesso.style.display = 'none';
-  dropzone.style.display = 'block';
-  dropzone.classList.add('has-file');
-  dropzone.querySelector('.text').innerHTML = 'Processando <span class="spinner"></span>';
-
-  const form = new FormData();
-  form.append('file', file);
-
-  try{
-    const r = await fetch('/api/workspace/{{ workspace.slug }}/upload?preview=true', {
-      method:'POST',
-      body:form
-    });
-    const data = await r.json();
-
-    if(data.erro){
-      showErro(data.erro);
-      dropzone.style.display = 'block';
-      dropzone.classList.remove('has-file');
-      dropzone.querySelector('.text').innerHTML = 'Arraste o PDF aqui ou <b>clique para selecionar</b>';
-      fileInput.value = '';
-      return;
-    }
-
-    extractedData = data;
-    const nomeDigitado = txtNome.value.trim();
-    const pdfName = data.nome || '';
-
-    document.getElementById('pvNome').textContent = nomeDigitado;
-    document.getElementById('pvCurso').textContent = data.curso;
-    document.getElementById('pvTotal').textContent = data.total + ' horários';
-
-    const match = normName(nomeDigitado) === normName(pdfName);
-    const pvPdfNomeRow = document.getElementById('pvPdfNomeRow');
-    if(pdfName && !match){
-      document.getElementById('pvPdfNome').textContent = pdfName;
-      pvPdfNomeRow.style.display = '';
-      aviso.innerHTML = 'Atenção: o PDF identifica <b>' + esc(pdfName) + '</b>, que é diferente do nome que você digitou. <b>Se este for o seu PDF</b>, pode continuar do mesmo jeito.';
-      aviso.style.display = 'block';
-      btnConfirmar.textContent = 'Confirmar e salvar do mesmo jeito';
-    }else{
-      document.getElementById('pvPdfNome').textContent = '';
-      pvPdfNomeRow.style.display = 'none';
-      btnConfirmar.textContent = 'Confirmar e salvar';
-    }
-
-    dropzone.style.display = 'none';
-    preview.classList.add('show');
-
-  }catch(err){
-    showErro('Erro ao processar o PDF. Verifique se é um comprovante SIGAA válido.');
-    dropzone.style.display = 'block';
-    dropzone.classList.remove('has-file');
-    fileInput.value = '';
-  }
-}
-
-btnConfirmar.addEventListener('click', async () => {
-  if(!extractedData) return;
-  if(!txtNome.value.trim()){
-    showErro('Digite seu nome antes de salvar.');
-    txtNome.focus();
-    btnConfirmar.disabled = false;
-    btnConfirmar.textContent = 'Confirmar e salvar';
-    return;
-  }
-  btnConfirmar.disabled = true;
-  btnConfirmar.innerHTML = '<span class="spinner"></span> Salvando...';
-
-  try{
-    const r = await fetch('/api/workspace/{{ workspace.slug }}/members', {
-      method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({
-        nome: txtNome.value.trim(),
-        curso: extractedData.curso,
-        busy: extractedData.busy,
-        force: true
-      })
-    });
-    const data = await r.json();
-
-    if(data.erro){
-      showErro(data.erro);
-      btnConfirmar.disabled = false;
-      btnConfirmar.textContent = 'Confirmar e salvar';
-      return;
-    }
-
-    preview.classList.remove('show');
-    aviso.style.display = 'none';
-    sucesso.style.display = 'block';
-
-  }catch(err){
-    showErro('Erro ao salvar. Tente novamente.');
-    btnConfirmar.disabled = false;
-    btnConfirmar.textContent = 'Confirmar e salvar';
-  }
-});
-
-function showErro(msg){
-  erro.textContent = msg;
-  erro.style.display = 'block';
-}
-</script>
-</body>
-</html>
+{% endblock %}
+{% block scripts %}
+<script src="/static/common.js"></script>
+<script src="/static/upload.js"></script>
+{% endblock %}

@@ -232,6 +232,59 @@ class TestSchedule:
         nomes = {i["name"] for i in inspect(get_engine()).get_indexes("schedule_entries")}
         assert "ix_schedule_entries_ws_team_day_slot" in nomes
 
+    def test_schedule_unique_index_exists(self, session, workspace):
+        from sqlalchemy import inspect
+
+        from database import get_engine
+
+        nomes = {i["name"] for i in inspect(get_engine()).get_indexes("schedule_entries")}
+        assert "uq_schedule_entries_ws_team_day_slot" in nomes
+
+    def test_unique_index_blocks_same_team_same_slot(self, session, workspace):
+        from sqlalchemy.exc import IntegrityError
+
+        t = create_team(workspace.id, "A")
+        add_schedule_entry(workspace.id, t.id, 0, 0)
+        with pytest.raises(IntegrityError):
+            add_schedule_entry(workspace.id, t.id, 0, 0)
+
+    def test_bulk_times_allows_multiple_teams_same_slot(self, session, workspace):
+        from database import add_schedule_entries_bulk_times
+
+        t1 = create_team(workspace.id, "A")
+        t2 = create_team(workspace.id, "B")
+        criadas = add_schedule_entries_bulk_times(
+            workspace.id,
+            [(t1.id, 0, 0), (t2.id, 0, 0), (t1.id, 1, 2)],
+            task="Multi", status="planejado",
+        )
+        assert len(criadas) == 3
+        assert all(c["id"] is not None for c in criadas)
+        assert {(c["team_id"], c["day"], c["slot"]) for c in criadas} == {
+            (t1.id, 0, 0), (t2.id, 0, 0), (t1.id, 1, 2),
+        }
+        assert len(get_schedule_entries(workspace.id)) == 3
+
+    def test_bulk_times_is_atomic_on_duplicate(self, session, workspace):
+        from sqlalchemy.exc import IntegrityError
+
+        from database import add_schedule_entries_bulk_times
+
+        t1 = create_team(workspace.id, "A")
+        t2 = create_team(workspace.id, "B")
+        add_schedule_entry(workspace.id, t2.id, 0, 0)
+
+        with pytest.raises(IntegrityError):
+            add_schedule_entries_bulk_times(
+                workspace.id,
+                [(t1.id, 0, 0), (t2.id, 0, 0)],  # a 2ª duplica a existente
+            )
+
+        # Nenhuma entrada do lote foi gravada (transação atômica).
+        salvas = get_schedule_entries(workspace.id)
+        assert len(salvas) == 1
+        assert (salvas[0].team_id, salvas[0].day, salvas[0].slot) == (t2.id, 0, 0)
+
 
 class TestWorkspaceCleanup:
     def test_delete_workspace_removes_teams_and_entries(self, session, workspace):

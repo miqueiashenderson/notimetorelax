@@ -1,0 +1,2055 @@
+'use strict';
+
+// Dados injetados pelo template em <script id="projetos-data">.
+const DADOS = JSON.parse(document.getElementById('projetos-data').textContent);
+const WS = DADOS.workspace.slug;
+const SLOTS = DADOS.slots || [];
+const ALL_DAYS = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
+const PRIORITY_META = {
+  baixa: { label: 'Baixa', color: '#42be65' },
+  media: { label: 'Média', color: '#4589ff' },
+  alta: { label: 'Alta', color: '#d2a106' },
+  urgente: { label: 'Urgente', color: '#ff6b6b' },
+};
+const SPRINT_LABEL = { planned: 'Planejada', active: 'Ativa', closed: 'Encerrada' };
+const ACTION_LABEL = {
+  'space.created': 'criou o setor',
+  'space.updated': 'atualizou o setor',
+  'space.deleted': 'removeu o setor',
+  'project.created': 'criou o projeto',
+  'project.updated': 'atualizou o projeto',
+  'task.created': 'criou a tarefa',
+  'task.updated': 'atualizou a tarefa',
+  'task.moved': 'moveu a tarefa',
+  'task.deleted': 'apagou a tarefa',
+  'comment.created': 'comentou em',
+  'link.added': 'adicionou um link em',
+  'labels.updated': 'alterou labels de',
+  'dependency.added': 'adicionou dependência em',
+  'sprint.created': 'criou a sprint',
+  'sprint.started': 'iniciou a sprint',
+  'sprint.closed': 'encerrou a sprint',
+  'sprint.updated': 'atualizou a sprint',
+  'column.created': 'criou a coluna',
+  'column.updated': 'atualizou a coluna',
+  'column.deleted': 'removeu a coluna',
+};
+
+let SPACES = DADOS.spaces || [];
+let PROJECTS = DADOS.projects || [];
+let LABELS = DADOS.labels || [];
+let MEMBERS = DADOS.members || [];
+let TEAMS = DADOS.teams || [];
+let IS_ADMIN = !!DADOS.is_admin;
+let USER = DADOS.user;
+
+let currentProjectId = PROJECTS.length ? PROJECTS[0].id : null;
+let EDITING_SPACE_ID = null;
+let EDITING_PROJECT_ID = null;
+
+let VIEW = 'board';
+let BOARD = null;
+let BACKLOG = null;
+let SPRINTS = [];
+let METRICS = null;
+let ACTIVITY = [];
+let FILTERS = { search: '', assignee: '', label: '', sprint: '', priority: '' };
+let TASK_EDIT = null;
+let TASK_CACHE = {};
+let draggedTaskId = null;
+let dragMoved = false;
+let searchTimer = null;
+let FILTER_PANEL_ABERTO = false;
+let ULTIMO_PROJETO_CARREGADO = null;
+const ESPACOS_RECOLHIDOS = new Set();
+let SPACE_MEMBERS = [];
+let toqueArraste = { timer: null, ativo: false, taskId: null, origem: null, coluna: null };
+
+function $(id) { return document.getElementById(id); }
+
+async function api(url, opts) {
+  try {
+    const r = await fetch(url, opts);
+    let data = null;
+    try { data = await r.json(); } catch (e) { /* resposta sem JSON */ }
+    return { ok: r.ok, status: r.status, data };
+  } catch (e) {
+    return { ok: false, status: 0, data: null };
+  }
+}
+const JSONHDR = { 'Content-Type': 'application/json' };
+function base() { return '/api/workspace/' + encodeURIComponent(WS); }
+
+function fmtDate(iso) {
+  if (!iso) return '';
+  const partes = String(iso).slice(0, 10).split('-');
+  return partes.length === 3 ? partes[2] + '/' + partes[1] : iso;
+}
+function fmtDateTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return iso;
+  return d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+function toIsoDate(d) {
+  if (!d) return null;
+  return String(d).slice(0, 10);
+}
+const ICON_PATHS = {
+  folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>',
+  plus: '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
+  grip: '<line x1="9" y1="5" x2="9" y2="19"/><line x1="15" y1="5" x2="15" y2="19"/>',
+  trash: '<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/>',
+  calendar: '<rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.07 0l2-2a5 5 0 0 0-7.07-7.07l-1 1"/><path d="M14 11a5 5 0 0 0-7.07 0l-2 2a5 5 0 0 0 7.07 7.07l1-1"/>',
+  message: '<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>',
+  check: '<polyline points="9 11 12 14 22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
+  x: '<line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>',
+  arrowRight: '<line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/>',
+  chevronRight: '<polyline points="9 18 15 12 9 6"/>',
+  chevronDown: '<polyline points="6 9 12 15 18 9"/>',
+  users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  inbox: '<polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+  flag: '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/>',
+  zap: '<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>',
+  activity: '<polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>',
+  chart: '<line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/>'
+};
+
+function svgIcon(name, size) {
+  const caminho = ICON_PATHS[name] || '';
+  const lado = size || 14;
+  return '<svg class="svg-icon" width="' + lado + '" height="' + lado + '" viewBox="0 0 24 24" aria-hidden="true">' + caminho + '</svg>';
+}
+
+function spaceById(id) { return SPACES.find(s => s.id === id) || null; }
+function currentProject() { return PROJECTS.find(p => p.id === currentProjectId) || null; }
+function memberById(id) { return MEMBERS.find(m => m.id === id) || null; }
+function teamById(id) { return TEAMS.find(t => t.id === id) || null; }
+function sprintById(id) { return SPRINTS.find(s => s.id === id) || null; }
+
+// ─── Sidebar: Setores & Projetos (Estilo ClickUp) ───────────────────────────
+
+function agruparProjetosPorEspaco() {
+  const grupos = { semEspaco: [] };
+  PROJECTS.forEach(p => {
+    const chave = p.space_id ? String(p.space_id) : 'semEspaco';
+    if (!grupos[chave]) grupos[chave] = [];
+    grupos[chave].push(p);
+  });
+  return grupos;
+}
+
+function renderProjetoLink(p) {
+  const ativo = p.id === currentProjectId ? ' active' : '';
+  const cor = p.color || '#3ddbd9';
+  return '<button type="button" class="project-link' + ativo + '" data-select-proj="' + p.id + '">' +
+    '<span class="project-dot" style="background:' + esc(cor) + '"></span>' +
+    '<span class="project-link-name">' + esc(p.name) + '</span>' +
+    '<span class="project-link-count">' + (p.task_count || 0) + '</span>' +
+  '</button>';
+}
+
+function renderAcoesEspaco(spaceId) {
+  let acoes = '';
+  if (IS_ADMIN) {
+    acoes = '<span class="space-actions">' +
+      '<button type="button" class="sidebar-add-btn" data-add-proj-space="' + spaceId + '" title="Novo projeto neste setor" aria-label="Novo projeto neste setor">' + svgIcon('plus', 14) + '</button>' +
+      '<button type="button" class="sidebar-add-btn" data-edit-space="' + spaceId + '" title="Editar setor" aria-label="Editar setor">' + svgIcon('settings', 14) + '</button>' +
+    '</span>';
+  }
+  return acoes;
+}
+
+function renderIconeEspaco(espaco) {
+  const icone = espaco && espaco.icon ? String(espaco.icon).trim() : '';
+  let html;
+  if (icone && ICON_PATHS[icone]) {
+    html = svgIcon(icone, 14);
+  } else if (icone) {
+    html = esc(icone);
+  } else {
+    html = svgIcon('folder', 14);
+  }
+  return html;
+}
+
+function renderVazioEspaco(spaceId, texto) {
+  let acao = '';
+  if (IS_ADMIN) {
+    acao = '<button type="button" class="btn btn-sm" data-empty-add-proj="' + spaceId + '">' +
+      svgIcon('plus', 12) + ' Criar projeto</button>';
+  }
+  return '<div class="space-empty">' + texto + acao + '</div>';
+}
+
+function renderEspacoSidebar(espaco, projetos) {
+  const chave = String(espaco.id);
+  const recolhido = ESPACOS_RECOLHIDOS.has(chave);
+  const cor = espaco.color || 'var(--dim)';
+  const ativo = projetos.some(p => p.id === currentProjectId) ? ' active' : '';
+  const seta = '<span class="space-caret">' + svgIcon(recolhido ? 'chevronRight' : 'chevronDown', 14) + '</span>';
+  let lista = renderVazioEspaco(espaco.id, 'Nenhum projeto neste setor.');
+  if (recolhido) {
+    lista = '';
+  } else if (projetos.length) {
+    lista = projetos.map(renderProjetoLink).join('');
+  }
+  return '<div class="space-item">' +
+    '<div class="space-header' + ativo + '" data-toggle-space="' + esc(chave) + '" role="button" tabindex="0" aria-expanded="' + (recolhido ? 'false' : 'true') + '">' +
+      seta +
+      '<span class="space-icon" style="color:' + esc(cor) + '">' + renderIconeEspaco(espaco) + '</span>' +
+      '<span class="space-name">' + esc(espaco.name) + '</span>' +
+      renderAcoesEspaco(espaco.id) +
+    '</div>' +
+    '<div class="space-projects"' + (recolhido ? ' hidden' : '') + '>' + lista + '</div>' +
+  '</div>';
+}
+
+function renderGeralSidebar(projetos) {
+  const recolhido = ESPACOS_RECOLHIDOS.has('geral');
+  const ativo = projetos.some(p => p.id === currentProjectId) ? ' active' : '';
+  const seta = '<span class="space-caret">' + svgIcon(recolhido ? 'chevronRight' : 'chevronDown', 14) + '</span>';
+  let lista = renderVazioEspaco('', 'Nenhum projeto geral.');
+  if (recolhido) {
+    lista = '';
+  } else if (projetos.length) {
+    lista = projetos.map(renderProjetoLink).join('');
+  }
+  return '<div class="space-item">' +
+    '<div class="space-header' + ativo + '" data-toggle-space="geral" role="button" tabindex="0" aria-expanded="' + (recolhido ? 'false' : 'true') + '">' +
+      seta +
+      '<span class="space-icon">' + svgIcon('folder', 14) + '</span>' +
+      '<span class="space-name">Geral</span>' +
+      renderAcoesEspaco('') +
+    '</div>' +
+    '<div class="space-projects"' + (recolhido ? ' hidden' : '') + '>' + lista + '</div>' +
+  '</div>';
+}
+
+function renderSidebarVazia() {
+  let acao = '<span class="sidebar-empty-hint">Peça a um administrador para criar o primeiro setor.</span>';
+  if (IS_ADMIN) {
+    acao = '<button type="button" class="btn btn-sm" data-empty-create-space>' + svgIcon('plus', 12) + ' Criar setor</button>';
+  }
+  return '<div class="sidebar-empty">' +
+    svgIcon('folder', 22) +
+    '<p>Nenhum setor ou projeto ainda.</p>' +
+    acao +
+  '</div>';
+}
+
+function renderSpacesSidebar() {
+  const container = $('spacesTree');
+  const selSpace = $('projectSpaceSelect');
+  if (container) {
+    if (selSpace) {
+      selSpace.innerHTML = '<option value="">Sem setor (Geral)</option>' +
+        SPACES.map(s => '<option value="' + s.id + '">' + esc(s.name) + '</option>').join('');
+    }
+
+    const grupos = agruparProjetosPorEspaco();
+    let html = '';
+    SPACES.forEach(s => { html += renderEspacoSidebar(s, grupos[String(s.id)] || []); });
+    if (grupos.semEspaco.length) html += renderGeralSidebar(grupos.semEspaco);
+    if (!SPACES.length && !PROJECTS.length) html = renderSidebarVazia();
+    container.innerHTML = html;
+  }
+}
+
+function alternarEspacoSidebar(chave) {
+  if (ESPACOS_RECOLHIDOS.has(chave)) {
+    ESPACOS_RECOLHIDOS.delete(chave);
+  } else {
+    ESPACOS_RECOLHIDOS.add(chave);
+  }
+  renderSpacesSidebar();
+}
+
+function renderProjectHeader() {
+  const p = currentProject();
+  const breadcrumbs = $('topbarBreadcrumbs');
+  if (!p) {
+    $('currentContextTitle').textContent = 'Selecione um projeto';
+    breadcrumbs.textContent = '';
+    breadcrumbs.hidden = true;
+    return;
+  }
+  const sp = p.space_id ? spaceById(p.space_id) : null;
+  $('currentContextTitle').textContent = p.name;
+  const label = $('btnEditContextLabel');
+  if (label) label.textContent = 'Configurar';
+  if (sp) {
+    breadcrumbs.textContent = sp.name;
+    breadcrumbs.hidden = false;
+  } else {
+    breadcrumbs.textContent = '';
+    breadcrumbs.hidden = true;
+  }
+}
+
+// ─── Modal de Espaço / Setor ───────────────────────────────────────────────
+
+function openCreateSpaceModal() {
+  EDITING_SPACE_ID = null;
+  $('spaceModalTitle').textContent = 'Novo Setor / Espaço';
+  $('spaceName').value = '';
+  $('spaceDescription').value = '';
+  $('spaceColor').value = '#3ddbd9';
+  $('spaceDelete').hidden = true;
+  $('spaceOverlay').hidden = false;
+  $('spaceName').focus();
+}
+
+function openEditSpaceModal(spaceId) {
+  const s = spaceById(spaceId);
+  if (!s) return;
+  EDITING_SPACE_ID = spaceId;
+  $('spaceModalTitle').textContent = 'Editar Setor';
+  $('spaceName').value = s.name || '';
+  $('spaceDescription').value = s.description || '';
+  $('spaceColor').value = s.color || '#3ddbd9';
+  $('spaceDelete').hidden = false;
+  $('spaceOverlay').hidden = false;
+  $('spaceName').focus();
+}
+
+async function salvarEspaco() {
+  const nome = $('spaceName').value.trim();
+  if (!nome) { toast('O nome do setor é obrigatório.', true); return; }
+  const payload = {
+    name: nome,
+    description: $('spaceDescription').value.trim(),
+    icon: 'folder',
+    color: $('spaceColor').value,
+  };
+
+  if (EDITING_SPACE_ID) {
+    const r = await api(base() + '/spaces/' + EDITING_SPACE_ID, {
+      method: 'PATCH', headers: JSONHDR, body: JSON.stringify(payload),
+    });
+    if (!r.ok) { toast((r.data && r.data.erro) || 'Falha ao atualizar setor.', true); return; }
+    const idx = SPACES.findIndex(s => s.id === EDITING_SPACE_ID);
+    if (idx >= 0) SPACES[idx] = r.data;
+    toast('Setor atualizado.');
+  } else {
+    const r = await api(base() + '/spaces', {
+      method: 'POST', headers: JSONHDR, body: JSON.stringify(payload),
+    });
+    if (!r.ok) { toast((r.data && r.data.erro) || 'Falha ao criar setor.', true); return; }
+    SPACES.push(r.data);
+    toast('Setor criado.');
+  }
+
+  $('spaceOverlay').hidden = true;
+  renderSpacesSidebar();
+  renderProjectHeader();
+}
+
+function apagarEspaco() {
+  if (EDITING_SPACE_ID) {
+    const id = EDITING_SPACE_ID;
+    confirmarAcao('Apagar este setor? Os projetos vinculados a ele serão movidos para Geral.', async () => {
+      const r = await api(base() + '/spaces/' + id, { method: 'DELETE' });
+      if (!r.ok) {
+        toast((r.data && r.data.erro) || 'Falha ao apagar setor.', true);
+      } else {
+        SPACES = SPACES.filter(s => s.id !== id);
+        PROJECTS.forEach(p => { if (p.space_id === id) p.space_id = null; });
+        $('spaceOverlay').hidden = true;
+        toast('Setor apagado.');
+        renderSpacesSidebar();
+        renderProjectHeader();
+        carregarEquipeSetor();
+      }
+    });
+  }
+}
+
+// ─── Modal de Projeto ──────────────────────────────────────────────────────
+
+function openCreateProjectModal(preSelectedSpaceId) {
+  EDITING_PROJECT_ID = null;
+  $('projectModalTitle').textContent = 'Novo Projeto';
+  $('projectName').value = '';
+  $('projectDescription').value = '';
+  $('projectColor').value = '#3ddbd9';
+  if ($('projectSpaceSelect')) {
+    $('projectSpaceSelect').value = preSelectedSpaceId != null ? String(preSelectedSpaceId) : '';
+  }
+  $('projectDelete').hidden = true;
+  $('projectOverlay').hidden = false;
+  $('projectName').focus();
+}
+
+function openEditProjectModal() {
+  const p = currentProject();
+  if (!p) return;
+  EDITING_PROJECT_ID = p.id;
+  $('projectModalTitle').textContent = 'Configurar Projeto';
+  $('projectName').value = p.name || '';
+  $('projectDescription').value = p.description || '';
+  $('projectColor').value = p.color || '#3ddbd9';
+  if ($('projectSpaceSelect')) {
+    $('projectSpaceSelect').value = p.space_id != null ? String(p.space_id) : '';
+  }
+  $('projectDelete').hidden = false;
+  $('projectOverlay').hidden = false;
+  $('projectName').focus();
+}
+
+async function salvarProjeto() {
+  const nome = $('projectName').value.trim();
+  if (!nome) { toast('O nome do projeto é obrigatório.', true); return; }
+  const spaceIdVal = $('projectSpaceSelect') ? $('projectSpaceSelect').value : '';
+  const payload = {
+    name: nome,
+    description: $('projectDescription').value.trim(),
+    color: $('projectColor').value,
+    space_id: spaceIdVal ? Number(spaceIdVal) : null,
+  };
+
+  if (EDITING_PROJECT_ID) {
+    const r = await api(base() + '/projects/' + EDITING_PROJECT_ID, {
+      method: 'PATCH', headers: JSONHDR, body: JSON.stringify(payload),
+    });
+    if (!r.ok) { toast((r.data && r.data.erro) || 'Falha ao atualizar projeto.', true); return; }
+    const idx = PROJECTS.findIndex(p => p.id === EDITING_PROJECT_ID);
+    if (idx >= 0) PROJECTS[idx] = Object.assign(PROJECTS[idx], r.data);
+    toast('Projeto atualizado.');
+  } else {
+    const r = await api(base() + '/projects', {
+      method: 'POST', headers: JSONHDR, body: JSON.stringify(payload),
+    });
+    if (!r.ok) { toast((r.data && r.data.erro) || 'Falha ao criar projeto.', true); return; }
+    PROJECTS.push(r.data);
+    currentProjectId = r.data.id;
+    toast('Projeto criado.');
+  }
+
+  $('projectOverlay').hidden = true;
+  renderSpacesSidebar();
+  renderProjectHeader();
+  carregarProjeto();
+}
+
+function apagarProjeto() {
+  if (EDITING_PROJECT_ID) {
+    const id = EDITING_PROJECT_ID;
+    confirmarAcao('Apagar este projeto e todas as suas tarefas?', async () => {
+      const r = await api(base() + '/projects/' + id, { method: 'DELETE' });
+      if (!r.ok) {
+        toast((r.data && r.data.erro) || 'Falha ao apagar projeto.', true);
+      } else {
+        PROJECTS = PROJECTS.filter(p => p.id !== id);
+        currentProjectId = PROJECTS.length ? PROJECTS[0].id : null;
+        $('projectOverlay').hidden = true;
+        toast('Projeto apagado.');
+        renderSpacesSidebar();
+        renderProjectHeader();
+        if (currentProjectId) {
+          carregarProjeto();
+        } else {
+          renderBoardVazio();
+        }
+      }
+    });
+  }
+}
+
+// ─── Carregamento e Visões do Projeto ──────────────────────────────────────
+
+function filtrosAtivos() {
+  let total = 0;
+  if (FILTERS.search) total += 1;
+  if (FILTERS.assignee) total += 1;
+  if (FILTERS.label) total += 1;
+  if (FILTERS.sprint) total += 1;
+  if (FILTERS.priority) total += 1;
+  return total;
+}
+
+function sincronizarPainelFiltros() {
+  const painel = $('filterPanel');
+  const botao = $('btnToggleFilters');
+  const largo = window.matchMedia('(min-width: 1200px)').matches;
+  if (painel) painel.hidden = !largo && !FILTER_PANEL_ABERTO;
+  if (botao) {
+    botao.hidden = largo;
+    botao.setAttribute('aria-expanded', FILTER_PANEL_ABERTO ? 'true' : 'false');
+  }
+}
+
+function atualizarFiltrosUI() {
+  const total = filtrosAtivos();
+  const contador = $('filterCount');
+  const limpar = $('filterClear');
+  if (contador) {
+    contador.textContent = total ? String(total) : '';
+    contador.hidden = total === 0;
+  }
+  if (limpar) limpar.hidden = total === 0;
+  sincronizarPainelFiltros();
+}
+
+function limparFiltros() {
+  FILTERS = { search: '', assignee: '', label: '', sprint: '', priority: '' };
+  if ($('filterSearch')) $('filterSearch').value = '';
+  if ($('filterAssignee')) $('filterAssignee').value = '';
+  if ($('filterLabel')) $('filterLabel').value = '';
+  if ($('filterSprint')) $('filterSprint').value = '';
+  if ($('filterPriority')) $('filterPriority').value = '';
+  atualizarFiltrosUI();
+  carregarProjeto();
+}
+
+function montarQueryFiltros() {
+  const qs = new URLSearchParams();
+  if (FILTERS.search) qs.set('search', FILTERS.search);
+  if (FILTERS.assignee) {
+    const partes = FILTERS.assignee.split(':');
+    qs.set('assignee_type', partes[0]);
+    if (partes[1]) qs.set('assignee_id', partes[1]);
+  }
+  if (FILTERS.label) qs.set('label_id', FILTERS.label);
+  if (FILTERS.sprint === 'none') {
+    qs.set('sprint', 'none');
+  } else if (FILTERS.sprint) {
+    qs.set('sprint_id', FILTERS.sprint);
+  }
+  if (FILTERS.priority) qs.set('priority', FILTERS.priority);
+  return qs;
+}
+
+function renderVisaoAtual() {
+  if (VIEW === 'board') renderBoard();
+  else if (VIEW === 'backlog') renderBacklog();
+  else if (VIEW === 'sprints') renderSprints();
+  else if (VIEW === 'metrics') carregarMetricas();
+  else if (VIEW === 'activity') carregarAtividade();
+}
+
+function renderErroBoard() {
+  const boardEl = $('board');
+  const empty = $('boardEmpty');
+  if (boardEl) boardEl.innerHTML = '';
+  if (empty) {
+    empty.hidden = false;
+    empty.innerHTML = '<div class="empty-icon">' + svgIcon('inbox', 28) + '</div>' +
+      '<h3>Não foi possível carregar o projeto</h3>' +
+      '<p>Verifique a conexão e tente novamente.</p>' +
+      '<button type="button" class="btn btn-primary btn-sm" data-retry-board>Tentar novamente</button>';
+  }
+  atualizarIndicadorRolagem();
+}
+
+async function carregarProjeto() {
+  if (!currentProjectId) {
+    renderBoardVazio();
+  } else {
+    renderProjectHeader();
+    renderFilterOptions();
+    atualizarFiltrosUI();
+    const trocouProjeto = ULTIMO_PROJETO_CARREGADO !== currentProjectId;
+    if (VIEW === 'board' && (trocouProjeto || !BOARD)) renderBoardSkeleton();
+
+    const qs = montarQueryFiltros();
+    const [rBoard, rBacklog, rSprints] = await Promise.all([
+      api(base() + '/projects/' + currentProjectId + '/board?' + qs.toString()),
+      api(base() + '/projects/' + currentProjectId + '/backlog?' + qs.toString()),
+      api(base() + '/projects/' + currentProjectId + '/sprints'),
+    ]);
+
+    if (!rBoard.ok) {
+      toast('Erro ao carregar projeto.', true);
+      renderErroBoard();
+    } else {
+      BOARD = rBoard.data;
+      BACKLOG = rBacklog.ok ? (rBacklog.data.tasks || []) : [];
+      SPRINTS = rSprints.ok ? rSprints.data : [];
+
+      TASK_CACHE = {};
+      (BOARD.columns || []).forEach(c => (c.tasks || []).forEach(t => { TASK_CACHE[t.id] = t; }));
+      (BACKLOG || []).forEach(t => { TASK_CACHE[t.id] = t; });
+
+      renderSprintsFiltro();
+      atualizarFiltrosUI();
+      renderVisaoAtual();
+      carregarEquipeSetor();
+      ULTIMO_PROJETO_CARREGADO = currentProjectId;
+    }
+  }
+}
+
+function renderFilterOptions() {
+  const assignee = $('filterAssignee');
+  const atual = assignee.value;
+  let html = '<option value="">Responsável (Todos)</option><option value="none">Sem responsável</option>';
+  html += '<optgroup label="Pessoas">';
+  html += MEMBERS.map(m => '<option value="member:' + m.id + '">' + esc(m.name) + '</option>').join('');
+  html += '</optgroup><optgroup label="Equipes">';
+  html += TEAMS.map(t => '<option value="team:' + t.id + '">' + esc(t.name) + '</option>').join('');
+  html += '</optgroup>';
+  assignee.innerHTML = html;
+  assignee.value = atual;
+
+  const label = $('filterLabel');
+  const labelAtual = label.value;
+  label.innerHTML = '<option value="">Label (Todas)</option>' +
+    LABELS.map(l => '<option value="' + l.id + '">' + esc(l.name) + '</option>').join('');
+  label.value = labelAtual;
+  atualizarFiltrosUI();
+}
+
+function renderSprintsFiltro() {
+  const sprintSel = $('filterSprint');
+  const atual = sprintSel.value;
+  let html = '<option value="">Sprint (Todas)</option><option value="none">Sem sprint</option>';
+  html += SPRINTS.map(s => '<option value="' + s.id + '">' + esc(s.name) + ' (' + SPRINT_LABEL[s.status] + ')</option>').join('');
+  sprintSel.innerHTML = html;
+  sprintSel.value = atual;
+}
+
+function switchView(view) {
+  VIEW = view;
+  document.querySelectorAll('.tab').forEach(tab => {
+    const ativo = tab.dataset.view === view;
+    tab.classList.toggle('active', ativo);
+    tab.setAttribute('aria-selected', ativo ? 'true' : 'false');
+  });
+  ['board', 'backlog', 'sprints', 'metrics', 'activity'].forEach(v => {
+    const el = $('view-' + v);
+    if (el) el.hidden = (v !== view);
+  });
+  renderVisaoAtual();
+}
+
+function renderBoardVazio() {
+  const boardEl = $('board');
+  const empty = $('boardEmpty');
+  const semSetores = SPACES.length === 0;
+  if (boardEl) boardEl.innerHTML = '';
+  if (empty) {
+    let titulo = 'Nenhum projeto por aqui';
+    let descricao = 'Crie um projeto para organizar tarefas, sprints e prazos.';
+    let acao = '';
+    if (semSetores) {
+      titulo = 'Comece criando um setor';
+      descricao = 'Crie um setor para organizar seus projetos.';
+      if (IS_ADMIN) {
+        acao = '<button type="button" class="btn btn-primary btn-sm" data-create-first-space>' +
+          svgIcon('plus', 12) + ' Novo setor</button>';
+      } else {
+        acao = '<p>Peça a um administrador para criar o primeiro setor.</p>';
+      }
+    } else if (IS_ADMIN) {
+      acao = '<button type="button" class="btn btn-primary btn-sm" data-create-first-project>' +
+        svgIcon('plus', 12) + ' Criar primeiro projeto</button>';
+    } else {
+      acao = '<p>Peça a um administrador para criar o primeiro projeto.</p>';
+    }
+    empty.hidden = false;
+    empty.innerHTML = '<div class="empty-icon">' + svgIcon('inbox', 28) + '</div>' +
+      '<h3>' + titulo + '</h3>' +
+      '<p>' + descricao + '</p>' +
+      acao;
+  }
+  $('currentContextTitle').textContent = 'Nenhum projeto cadastrado';
+  const breadcrumbs = $('topbarBreadcrumbs');
+  breadcrumbs.textContent = '';
+  breadcrumbs.hidden = true;
+  const equipe = $('spaceTeamBar');
+  if (equipe) equipe.hidden = true;
+  const resumo = $('boardSummary');
+  if (resumo) {
+    resumo.textContent = semSetores ? 'Crie um setor para começar.' : 'Crie um projeto para começar.';
+  }
+  atualizarIndicadorRolagem();
+}
+
+function dicaArraste() {
+  let dica = 'Arraste os cartões entre as colunas.';
+  if (window.matchMedia('(pointer: coarse)').matches) {
+    dica = 'Toque e segure um cartão para mover.';
+  }
+  return dica;
+}
+
+function atualizarResumoBoard() {
+  const resumo = $('boardSummary');
+  if (resumo) {
+    const colunas = (BOARD && BOARD.columns) || [];
+    let total = 0;
+    let concluidas = 0;
+    colunas.forEach(col => (col.tasks || []).forEach(t => {
+      total += 1;
+      if (t.completed_at) concluidas += 1;
+    }));
+    const ativos = filtrosAtivos();
+    let texto = '';
+    if (total === 0) {
+      if (ativos) {
+        texto = 'Nenhuma tarefa corresponde aos filtros atuais.';
+      } else {
+        texto = 'Nenhuma tarefa ainda. Use "Nova Tarefa" para começar.';
+      }
+    } else {
+      texto = total + (total === 1 ? ' tarefa' : ' tarefas');
+      if (concluidas) {
+        texto += ' · ' + concluidas + (concluidas === 1 ? ' concluída' : ' concluídas');
+      }
+      if (ativos) {
+        texto += ' · ' + ativos + (ativos === 1 ? ' filtro ativo' : ' filtros ativos');
+      }
+      texto += ' · ' + dicaArraste();
+    }
+    resumo.textContent = texto;
+  }
+}
+
+function atualizarIndicadorRolagem() {
+  const shell = $('boardShell');
+  const board = $('board');
+  if (shell && board) {
+    shell.classList.toggle('pode-rolar', board.scrollWidth > board.clientWidth + 4);
+  }
+}
+
+function renderBoardSkeleton() {
+  const boardEl = $('board');
+  const empty = $('boardEmpty');
+  if (boardEl) {
+    const coluna = '<div class="column">' +
+      '<div class="column-head"><span class="skeleton-line" style="width:45%"></span></div>' +
+      '<div class="column-body">' +
+        '<div class="skeleton-card"></div>' +
+        '<div class="skeleton-card"></div>' +
+        '<div class="skeleton-card"></div>' +
+      '</div>' +
+    '</div>';
+    boardEl.innerHTML = coluna + coluna + coluna + coluna;
+  }
+  if (empty) empty.hidden = true;
+  const resumo = $('boardSummary');
+  if (resumo) resumo.textContent = 'Carregando tarefas...';
+  atualizarIndicadorRolagem();
+}
+
+function renderColuna(col) {
+  const tarefas = col.tasks || [];
+  let corpo = tarefas.map(renderCard).join('');
+  if (!tarefas.length) {
+    let botao = '';
+    if (IS_ADMIN) {
+      botao = '<button type="button" class="btn btn-sm" data-add-column="' + col.id + '">' +
+        svgIcon('plus', 12) + ' Adicionar tarefa</button>';
+    }
+    corpo = '<div class="column-empty"><div>Arraste tarefas para cá.</div>' + botao + '</div>';
+  }
+  const quickAdd =
+    '<div class="col-quick-add">' +
+      '<button type="button" class="btn-quick-add" data-show-quick-add="' + col.id + '">' +
+        svgIcon('plus', 12) + ' Nova tarefa rápida' +
+      '</button>' +
+      '<div class="quick-add-form" id="quickAddForm-' + col.id + '">' +
+        '<textarea class="quick-add-input" id="quickAddInput-' + col.id + '" rows="2" placeholder="O que precisa ser feito? (Enter cria)"></textarea>' +
+        '<div class="quick-add-actions">' +
+          '<button type="button" class="btn btn-sm btn-ghost" data-cancel-quick-add="' + col.id + '">Cancelar</button>' +
+          '<button type="button" class="btn btn-sm btn-primary" data-submit-quick-add="' + col.id + '">Criar</button>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+
+  return '<div class="column" data-column-id="' + col.id + '">' +
+    '<div class="column-head">' +
+      '<h3>' + esc(col.name) + '</h3>' +
+      '<span class="col-count">' + tarefas.length + '</span>' +
+      '<button type="button" class="icon-btn" data-add-column="' + col.id + '" title="Adicionar tarefa" aria-label="Adicionar tarefa em ' + esc(col.name) + '">' +
+        svgIcon('plus', 14) +
+      '</button>' +
+    '</div>' +
+    '<div class="column-body" data-drop-column="' + col.id + '">' + corpo + '</div>' +
+    quickAdd +
+  '</div>';
+}
+
+function renderBoard() {
+  const boardEl = $('board');
+  const empty = $('boardEmpty');
+  if (empty) empty.hidden = true;
+  if (boardEl) {
+    const colunas = (BOARD && BOARD.columns) || [];
+    if (!colunas.length) {
+      boardEl.innerHTML = '<div class="empty" style="flex:1;">' +
+        '<div class="empty-icon">' + svgIcon('inbox', 28) + '</div>' +
+        '<h3>Sem colunas configuradas</h3>' +
+        '<p>Este projeto ainda não tem colunas. Peça a um administrador para configurar o quadro.</p>' +
+      '</div>';
+    } else {
+      boardEl.innerHTML = colunas.map(renderColuna).join('');
+    }
+  }
+  atualizarResumoBoard();
+  atualizarIndicadorRolagem();
+}
+
+function renderCard(t) {
+  const pMeta = PRIORITY_META[t.priority] || PRIORITY_META.media;
+  const dot = '<span class="priority-dot" style="background:' + pMeta.color + '" title="Prioridade ' + esc(pMeta.label) + '"></span>';
+  const doneClass = t.completed_at ? ' done' : '';
+
+  let meta = '';
+  if (t.assignee) {
+    meta += '<span class="chip chip-assignee">' + esc(t.assignee.name) + '</span>';
+  }
+  if (t.labels && t.labels.length) {
+    meta += t.labels.map(l =>
+      '<span class="chip chip-label" style="color:' + esc(l.color) + '">' + esc(l.name) + '</span>'
+    ).join('');
+  }
+  if (t.due_date) {
+    const hojeStr = new Date().toISOString().slice(0, 10);
+    let prazoClass = 'due';
+    if (t.overdue) prazoClass += ' overdue';
+    else if (t.due_date === hojeStr) prazoClass += ' today';
+    meta += '<span class="' + prazoClass + '" title="Prazo final">' + svgIcon('calendar', 12) + ' ' + fmtDate(t.due_date) + '</span>';
+  }
+  if (t.checklist_total) {
+    const allDone = t.checklist_done === t.checklist_total;
+    meta += '<span class="chip chip-checklist' + (allDone ? ' done' : '') + '" title="Checklist">' + svgIcon('check', 12) + ' ' + t.checklist_done + '/' + t.checklist_total + '</span>';
+  }
+  if (t.blocked_by && t.blocked_by.length) {
+    meta += '<span class="chip chip-blocked" title="Bloqueada por ' + t.blocked_by.length + ' tarefa(s)">' + svgIcon('alert', 12) + ' Bloqueada</span>';
+  }
+  if (t.estimate) {
+    meta += '<span class="chip chip-assignee" title="Estimativa">' + t.estimate + ' pts</span>';
+  }
+  if (t.link_count) {
+    meta += '<span title="Links externos">' + svgIcon('link', 12) + ' ' + t.link_count + '</span>';
+  }
+  if (t.comment_count) {
+    meta += '<span title="Comentários">' + svgIcon('message', 12) + ' ' + t.comment_count + '</span>';
+  }
+
+  const titulo = esc(t.title);
+  return (
+    '<div class="card" draggable="true" data-task-id="' + t.id + '" tabindex="0" role="button" aria-label="Abrir tarefa: ' + titulo + '" title="' + titulo + '">' +
+      '<div class="card-top">' +
+        dot +
+        '<div class="card-title' + doneClass + '">' + titulo + '</div>' +
+        '<span class="card-grip" aria-hidden="true">' + svgIcon('grip', 14) + '</span>' +
+      '</div>' +
+      (meta ? '<div class="card-meta">' + meta + '</div>' : '') +
+    '</div>'
+  );
+}
+
+function renderBacklog() {
+  const list = $('backlog');
+  if (list) {
+    if (!BACKLOG || !BACKLOG.length) {
+      const ativos = filtrosAtivos();
+      let mensagem = 'Backlog vazio. Crie tarefas para organizar demandas futuras.';
+      let acao = '<button type="button" class="btn btn-primary btn-sm" data-empty-backlog>' +
+        svgIcon('plus', 12) + ' Criar tarefa</button>';
+      if (ativos) {
+        mensagem = 'Nenhuma tarefa no backlog com os filtros atuais.';
+        acao = '<button type="button" class="btn btn-sm" data-limpar-filtros>Limpar filtros</button>';
+      }
+      list.innerHTML = '<div class="empty">' +
+        '<div class="empty-icon">' + svgIcon('inbox', 28) + '</div>' +
+        '<h3>Backlog</h3>' +
+        '<p>' + mensagem + '</p>' +
+        acao +
+      '</div>';
+    } else {
+      list.innerHTML = BACKLOG.map(t => {
+        const pMeta = PRIORITY_META[t.priority] || PRIORITY_META.media;
+        const dot = '<span class="priority-dot" style="background:' + pMeta.color + '"></span>';
+        const resp = t.assignee ? '<span class="chip chip-assignee">' + esc(t.assignee.name) + '</span>' : '';
+        const prazo = t.due_date
+          ? '<span class="due' + (t.overdue ? ' overdue' : '') + '">' + svgIcon('calendar', 12) + ' ' + fmtDate(t.due_date) + '</span>'
+          : '';
+        const sprintOpts = '<option value="">Sem sprint</option>' +
+          SPRINTS.filter(s => s.status !== 'closed').map(s =>
+            '<option value="' + s.id + '"' + (s.id === t.sprint_id ? ' selected' : '') + '>' + esc(s.name) + '</option>'
+          ).join('');
+
+        return (
+          '<div class="backlog-row" data-task-id="' + t.id + '">' +
+            '<span class="drag-handle" aria-hidden="true">' + svgIcon('grip', 14) + '</span>' +
+            dot +
+            '<button type="button" class="title" data-open-task="' + t.id + '" title="' + esc(t.title) + '">' + esc(t.title) + '</button>' +
+            resp + prazo +
+            '<select data-sprint-task="' + t.id + '" aria-label="Sprint da tarefa">' + sprintOpts + '</select>' +
+            '<button type="button" class="btn btn-sm" data-to-board="' + t.id + '">' +
+              svgIcon('arrowRight', 12) + ' Board' +
+            '</button>' +
+          '</div>'
+        );
+      }).join('');
+    }
+  }
+}
+
+function renderSprints() {
+  const grid = $('sprints');
+  if (grid) {
+    if (!SPRINTS || !SPRINTS.length) {
+      grid.innerHTML = '<div class="empty" style="grid-column:1/-1;">' +
+        '<div class="empty-icon">' + svgIcon('zap', 28) + '</div>' +
+        '<h3>Nenhuma sprint</h3>' +
+        '<p>Crie a primeira sprint no formulário acima para planejar o trabalho.</p>' +
+        '<button type="button" class="btn btn-sm" data-focus-sprint>Ir para o formulário</button>' +
+      '</div>';
+    } else {
+      grid.innerHTML = SPRINTS.map(s => {
+        const total = s.task_count || 0;
+        const done = s.done_count || 0;
+        const pct = total ? Math.round((done / total) * 100) : 0;
+        const datas = (s.starts_on ? fmtDate(s.starts_on) : '—') + ' até ' + (s.ends_on ? fmtDate(s.ends_on) : '—');
+
+        let actions = '';
+        if (s.status === 'planned') {
+          actions = '<button type="button" class="btn btn-sm btn-primary" data-start-sprint="' + s.id + '">' + svgIcon('zap', 12) + ' Iniciar sprint</button>';
+        } else if (s.status === 'active') {
+          actions = '<button type="button" class="btn btn-sm btn-danger" data-close-sprint="' + s.id + '">Encerrar sprint</button>';
+        }
+
+        return (
+          '<div class="sprint-card ' + s.status + '">' +
+            '<div class="sprint-head">' +
+              '<h3>' + esc(s.name) + '</h3>' +
+              '<span class="status ' + s.status + '">' + SPRINT_LABEL[s.status] + '</span>' +
+            '</div>' +
+            (s.goal ? '<div style="font-size:12px;color:var(--dim);margin-bottom:8px;">' + esc(s.goal) + '</div>' : '') +
+            '<div style="font:12px var(--mono);color:var(--dim);margin-bottom:8px;">' + datas + '</div>' +
+            '<div class="progress"><span style="width:' + pct + '%"></span></div>' +
+            (total === 0 ? '<div class="sprint-empty-hint">Arraste tarefas do backlog para planejar esta sprint.</div>' : '') +
+            '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap;">' +
+              '<span style="font:12px var(--mono);color:var(--dim);">' + done + '/' + total + ' concluídas (' + pct + '%)</span>' +
+              actions +
+            '</div>' +
+          '</div>'
+        );
+      }).join('');
+    }
+  }
+}
+
+async function carregarMetricas() {
+  const container = $('metrics');
+  if (container) {
+    container.innerHTML = '<div class="empty">Carregando métricas...</div>';
+    const r = await api(base() + '/projects/' + currentProjectId + '/metrics');
+    if (!r.ok || !r.data) {
+      container.innerHTML = '<div class="empty">' +
+        '<div class="empty-icon">' + svgIcon('chart', 28) + '</div>' +
+        '<h3>Erro ao carregar métricas</h3>' +
+        '<p>Tente novamente em instantes.</p>' +
+        '<button type="button" class="btn btn-sm" data-retry-metrics>Tentar novamente</button>' +
+      '</div>';
+    } else {
+      const t = r.data.totals || {};
+      if (!t.total) {
+        container.innerHTML = '<div class="empty">' +
+          '<div class="empty-icon">' + svgIcon('chart', 28) + '</div>' +
+          '<h3>Sem dados ainda</h3>' +
+          '<p>Crie tarefas para acompanhar o progresso do projeto.</p>' +
+        '</div>';
+      } else {
+        container.innerHTML =
+          '<div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:16px;">' +
+            '<div class="sprint-card"><h3>Total de Tarefas</h3><div style="font-size:26px;font-weight:700;margin-top:6px;">' + (t.total || 0) + '</div></div>' +
+            '<div class="sprint-card"><h3>Concluídas</h3><div style="font-size:26px;font-weight:700;color:var(--green);margin-top:6px;">' + (t.done || 0) + '</div></div>' +
+            '<div class="sprint-card"><h3>Em Aberto</h3><div style="font-size:26px;font-weight:700;color:var(--cyan);margin-top:6px;">' + (t.open || 0) + '</div></div>' +
+            '<div class="sprint-card"><h3>Atrasadas</h3><div style="font-size:26px;font-weight:700;color:var(--red);margin-top:6px;">' + (t.overdue || 0) + '</div></div>' +
+          '</div>';
+      }
+    }
+  }
+}
+
+async function carregarAtividade() {
+  const container = $('activity');
+  if (container) {
+    container.innerHTML = '<div class="empty">Carregando atividade...</div>';
+    const r = await api(base() + '/projects/' + currentProjectId + '/activity');
+    if (!r.ok || !r.data || !r.data.length) {
+      container.innerHTML = '<div class="empty">' +
+        '<div class="empty-icon">' + svgIcon('activity', 28) + '</div>' +
+        '<h3>Nenhuma atividade</h3>' +
+        '<p>As ações do projeto aparecerão aqui conforme a equipe trabalhar.</p>' +
+      '</div>';
+    } else {
+      container.innerHTML = r.data.map(a => {
+        const acao = ACTION_LABEL[a.action] || a.action;
+        const ator = a.actor || a.actor_name || 'Alguém';
+        const alvo = a.payload && a.payload.name ? ' ' + esc(a.payload.name) : '';
+        return (
+          '<div class="comment-box">' +
+            '<div class="comment-meta"><strong>' + esc(ator) + '</strong> ' + esc(acao) + alvo + ' · ' + fmtDateTime(a.created_at) + '</div>' +
+          '</div>'
+        );
+      }).join('');
+    }
+  }
+}
+
+// ─── Modal de Tarefa (Enxuto: Prazo final, sem horas e sem escala) ──────────
+
+function novaTarefa(defaultColumnId) {
+  TASK_EDIT = {
+    id: null, isNew: true, defaultColumnId: defaultColumnId,
+    title: '', description: '', priority: 'media',
+    column_id: defaultColumnId, sprint_id: null,
+    assignee_member_id: null, assignee_team_id: null,
+    due_date: null, labels: [], checklist: [], links: [], comments: [],
+    version: 0,
+  };
+  $('taskModalTitle').textContent = 'Nova tarefa';
+  $('taskModalMeta').textContent = '';
+  $('taskDelete').hidden = true;
+  renderTaskModal();
+  $('taskOverlay').hidden = false;
+  setTimeout(() => { const el = $('tTitle'); if (el) el.focus(); }, 30);
+}
+
+async function abrirTarefa(taskId) {
+  const r = await api(base() + '/tasks/' + taskId);
+  if (!r.ok) { toast((r.data && r.data.erro) || 'Tarefa não encontrada.', true); return; }
+  TASK_EDIT = r.data;
+  TASK_EDIT.isNew = false;
+  $('taskModalTitle').textContent = 'Editar tarefa #' + taskId;
+  $('taskModalMeta').textContent = 'versão ' + (r.data.version || 1);
+  $('taskDelete').hidden = false;
+  renderTaskModal();
+  $('taskOverlay').hidden = false;
+}
+
+function fecharTarefa() {
+  $('taskOverlay').hidden = true;
+  TASK_EDIT = null;
+}
+
+function renderTaskModal() {
+  const t = TASK_EDIT;
+  if (!t) return;
+  const tipo = t.assignee_team_id ? 'team' : (t.assignee_member_id ? 'member' : 'none');
+  const membrosOpt = MEMBERS.map(m => {
+    let dispInfo = '';
+    if (m.total != null) {
+      dispInfo = ' (' + m.total + 'h livres/sem)';
+    }
+    return '<option value="' + m.id + '"' + (m.id === t.assignee_member_id ? ' selected' : '') + '>' + esc(m.name) + dispInfo + '</option>';
+  }).join('');
+  const timesOpt = TEAMS.map(time =>
+    '<option value="' + time.id + '"' + (time.id === t.assignee_team_id ? ' selected' : '') + '>' + esc(time.name) + '</option>'
+  ).join('');
+  const labelsPick = LABELS.map(l => {
+    const marcado = (t.labels || []).some(x => x.id === l.id);
+    return '<label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:' + esc(l.color) + ';cursor:pointer;">' +
+      '<input type="checkbox" class="label-check" value="' + l.id + '"' + (marcado ? ' checked' : '') + '> ' +
+      esc(l.name) + '</label>';
+  }).join(' ') || '<span style="font-size:12px;color:var(--dim);">Nenhuma label no workspace.</span>';
+
+  let extras = '';
+  if (!t.isNew) {
+    const checklist = (t.checklist || []).map(item =>
+      '<div class="checklist-item' + (item.done ? ' done' : '') + '">' +
+        '<input type="checkbox" data-check-item="' + item.id + '"' + (item.done ? ' checked' : '') + '> ' +
+        '<span style="flex:1;">' + esc(item.text) + '</span>' +
+        '<button type="button" class="icon-btn" data-del-check="' + item.id + '" title="Remover item" aria-label="Remover item">' + svgIcon('x', 12) + '</button>' +
+      '</div>'
+    ).join('') || '<div style="font-size:12px;color:var(--dim);">Sem itens.</div>';
+
+    const links = (t.links || []).map(link =>
+      '<div class="link-row">' +
+        '<span class="link-icon" aria-hidden="true">' + svgIcon('link', 12) + '</span>' +
+        '<a href="' + esc(link.url) + '" target="_blank" rel="noopener noreferrer">' + esc(link.title || link.url) + '</a>' +
+        '<button type="button" class="icon-btn" data-del-link="' + link.id + '" title="Remover link" aria-label="Remover link">' + svgIcon('x', 12) + '</button>' +
+      '</div>'
+    ).join('') || '<div style="font-size:12px;color:var(--dim);">Nenhum link adicionado.</div>';
+
+    const comentarios = (t.comments || []).map(c =>
+      '<div class="comment-box">' +
+        '<div class="comment-meta"><strong>' + esc(c.author) + '</strong> · ' + fmtDateTime(c.created_at) + '</div>' +
+        '<div>' + (c.body_html || esc(c.body)) + '</div>' +
+      '</div>'
+    ).join('') || '<div style="font-size:12px;color:var(--dim);">Nenhum comentário ainda.</div>';
+
+    // Dependências (Bloqueios)
+    const blockedByItems = (t.blocked_by || []).map(b =>
+      '<div class="checklist-item">' +
+        '<span style="color:var(--red);font-weight:600;font-size:12px;">⚠️ Bloqueada por #' + b.id + '</span>: ' +
+        '<span style="flex:1;font-size:12px;">' + esc(b.title) + '</span>' +
+        '<button type="button" class="icon-btn" data-del-dep="' + b.id + '" title="Remover dependência">' + svgIcon('x', 12) + '</button>' +
+      '</div>'
+    ).join('');
+
+    const outrasTarefasOpt = Object.values(TASK_CACHE)
+      .filter(x => x.id !== t.id && !(t.blocked_by || []).some(b => b.id === x.id))
+      .map(x => '<option value="' + x.id + '">#' + x.id + ' - ' + esc(x.title) + '</option>')
+      .join('');
+
+    const dependenciasHtml =
+      '<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px;">' +
+        '<h4 style="margin:0 0 8px;font-size:12.5px;">Dependências (Bloqueios)</h4>' +
+        (blockedByItems || '<div style="font-size:12px;color:var(--dim);">Nenhuma tarefa bloqueando esta.</div>') +
+        (outrasTarefasOpt ?
+          '<div style="display:flex;gap:6px;margin-top:6px;">' +
+            '<select id="newDepTask" style="flex:1;font-size:12px;padding:5px 8px;background:var(--surface-2);color:var(--fg);border:1px solid var(--line);border-radius:4px;">' +
+              '<option value="">Selecione uma tarefa que bloqueia esta...</option>' + outrasTarefasOpt +
+            '</select>' +
+            '<button class="btn btn-sm" id="btnAddDep">Bloquear</button>' +
+          '</div>' : '') +
+      '</div>';
+
+    extras =
+      '<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px;">' +
+        '<h4 style="margin:0 0 8px;font-size:12.5px;">Checklist</h4>' +
+        checklist +
+        '<div style="display:flex;gap:6px;margin-top:6px;">' +
+          '<input id="newCheck" placeholder="Novo item" style="flex:1;font-size:12px;padding:5px 8px;">' +
+          '<button class="btn btn-sm" id="btnAddCheck">Adicionar</button>' +
+        '</div>' +
+      '</div>' +
+      dependenciasHtml +
+      '<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px;">' +
+        '<h4 style="margin:0 0 8px;font-size:12.5px;">Links externos</h4>' +
+        links +
+        '<div style="display:flex;gap:6px;margin-top:6px;">' +
+          '<input id="newLinkTitle" placeholder="Título" style="width:120px;font-size:12px;padding:5px 8px;">' +
+          '<input id="newLinkUrl" placeholder="https://..." style="flex:1;font-size:12px;padding:5px 8px;">' +
+          '<button class="btn btn-sm" id="btnAddLink">Adicionar</button>' +
+        '</div>' +
+      '</div>' +
+      '<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px;">' +
+        '<h4 style="margin:0 0 8px;font-size:12.5px;">Comentários (Markdown)</h4>' +
+        comentarios +
+        '<div style="display:flex;flex-direction:column;gap:6px;margin-top:8px;">' +
+          '<textarea id="newComment" rows="2" placeholder="Escreva um comentário..." style="font-size:12px;"></textarea>' +
+          '<button class="btn btn-sm btn-primary" id="btnAddComment" style="align-self:flex-end;">Comentar</button>' +
+        '</div>' +
+      '</div>';
+  }
+
+  const cols = (BOARD && BOARD.columns) || [];
+  const colOptions = '<option value="">Backlog</option>' + cols.map(c =>
+    '<option value="' + c.id + '"' + (c.id === t.column_id ? ' selected' : '') + '>' + esc(c.name) + '</option>'
+  ).join('');
+
+  const sprintOptions = '<option value="">Sem sprint</option>' + SPRINTS.filter(s => s.status !== 'closed').map(s =>
+    '<option value="' + s.id + '"' + (s.id === t.sprint_id ? ' selected' : '') + '>' + esc(s.name) + '</option>'
+  ).join('');
+
+  const prioridadeOptions = Object.keys(PRIORITY_META).map(p =>
+    '<option value="' + p + '"' + (p === t.priority ? ' selected' : '') + '>' + PRIORITY_META[p].label + '</option>'
+  ).join('');
+
+  $('taskBody').innerHTML =
+    '<div style="display:flex;flex-direction:column;gap:12px;">' +
+      '<label class="field">Título<input id="tTitle" value="' + esc(t.title) + '" maxlength="180" placeholder="Nome da tarefa"></label>' +
+      '<label class="field">Descrição (Markdown)<textarea id="tDescription" rows="4" placeholder="Detalhes, contexto, links...">' + esc(t.description || '') + '</textarea></label>' +
+      '<div class="form-grid">' +
+        '<label class="field">Coluna<select id="tColumn">' + colOptions + '</select></label>' +
+        '<label class="field">Sprint<select id="tSprint">' + sprintOptions + '</select></label>' +
+      '</div>' +
+      '<div class="form-grid">' +
+        '<label class="field">Prioridade<select id="tPriority">' + prioridadeOptions + '</select></label>' +
+        '<label class="field">Responsável por<select id="tAssigneeType">' +
+          '<option value="none"' + (tipo === 'none' ? ' selected' : '') + '>Ninguém</option>' +
+          '<option value="member"' + (tipo === 'member' ? ' selected' : '') + '>Pessoa</option>' +
+          '<option value="team"' + (tipo === 'team' ? ' selected' : '') + '>Equipe</option>' +
+        '</select></label>' +
+      '</div>' +
+      '<div class="form-grid">' +
+        '<label class="field" id="wrapMember"' + (tipo === 'member' ? '' : ' hidden') + '>Pessoa<select id="tMember">' +
+          '<option value="">Selecione</option>' + membrosOpt + '</select></label>' +
+        '<label class="field" id="wrapTeam"' + (tipo === 'team' ? '' : ' hidden') + '>Equipe<select id="tTeam">' +
+          '<option value="">Selecione</option>' + timesOpt + '</select></label>' +
+        '<label class="field" style="grid-column:1/-1;">Prazo final (Data de término)<input id="tDue" type="date" value="' + esc(t.due_date || '') + '"></label>' +
+      '</div>' +
+      '<label class="field">Labels<div style="display:flex;gap:10px;flex-wrap:wrap;padding:4px 0;">' + labelsPick + '</div></label>' +
+    '</div>' + extras;
+
+  $('tAssigneeType').addEventListener('change', e => {
+    $('wrapMember').hidden = e.target.value !== 'member';
+    $('wrapTeam').hidden = e.target.value !== 'team';
+  });
+
+  if (!t.isNew) {
+    const body = $('taskBody');
+    body.querySelectorAll('[data-check-item]').forEach(el => {
+      el.addEventListener('change', () => atualizarCheck(Number(el.dataset.checkItem), el.checked));
+    });
+    body.querySelectorAll('[data-del-check]').forEach(el => {
+      el.addEventListener('click', () => removerCheck(Number(el.dataset.delCheck)));
+    });
+    const addCheck = body.querySelector('#btnAddCheck');
+    if (addCheck) addCheck.addEventListener('click', adicionarCheck);
+    const addLink = body.querySelector('#btnAddLink');
+    if (addLink) addLink.addEventListener('click', adicionarLink);
+    body.querySelectorAll('[data-del-link]').forEach(el => {
+      el.addEventListener('click', () => removerLink(Number(el.dataset.delLink)));
+    });
+    const addComment = body.querySelector('#btnAddComment');
+    if (addComment) addComment.addEventListener('click', adicionarComentario);
+  }
+}
+
+function coletarCamposTarefa() {
+  const t = TASK_EDIT || {};
+  const tipo = $('tAssigneeType') ? $('tAssigneeType').value : 'none';
+  const labelIds = [];
+  document.querySelectorAll('.label-check:checked').forEach(el => labelIds.push(Number(el.value)));
+  return {
+    title: $('tTitle') ? $('tTitle').value : '',
+    description: $('tDescription') ? $('tDescription').value : '',
+    column_id: $('tColumn') && $('tColumn').value !== '' ? Number($('tColumn').value) : null,
+    sprint_id: $('tSprint') && $('tSprint').value !== '' ? Number($('tSprint').value) : null,
+    priority: $('tPriority') ? $('tPriority').value : 'media',
+    assignee_member_id: tipo === 'member' && $('tMember') && $('tMember').value !== '' ? Number($('tMember').value) : null,
+    assignee_team_id: tipo === 'team' && $('tTeam') && $('tTeam').value !== '' ? Number($('tTeam').value) : null,
+    due_date: toIsoDate($('tDue') ? $('tDue').value : ''),
+    label_ids: labelIds,
+    version: t.version || 1,
+  };
+}
+
+async function salvarTarefa() {
+  if (!TASK_EDIT) return;
+  const dados = coletarCamposTarefa();
+  if (!dados.title.trim()) { toast('O título é obrigatório.', true); return; }
+  const labelIds = dados.label_ids;
+  delete dados.label_ids;
+
+  let taskId = TASK_EDIT.id;
+  if (TASK_EDIT.isNew) {
+    const r = await api(base() + '/projects/' + currentProjectId + '/tasks', {
+      method: 'POST', headers: JSONHDR, body: JSON.stringify(dados),
+    });
+    if (!r.ok) { toast((r.data && r.data.erro) || 'Falha ao criar tarefa.', true); return; }
+    taskId = r.data.id;
+  } else {
+    const r = await api(base() + '/tasks/' + taskId, {
+      method: 'PATCH', headers: JSONHDR, body: JSON.stringify(dados),
+    });
+    if (!r.ok) { toast((r.data && r.data.erro) || 'Falha ao atualizar tarefa.', true); return; }
+  }
+
+  if (labelIds != null) {
+    await api(base() + '/tasks/' + taskId + '/labels', {
+      method: 'PUT', headers: JSONHDR, body: JSON.stringify({ label_ids: labelIds }),
+    });
+  }
+
+  fecharTarefa();
+  toast('Tarefa salva.');
+  carregarProjeto();
+}
+
+function apagarTarefa() {
+  if (TASK_EDIT && !TASK_EDIT.isNew) {
+    const id = TASK_EDIT.id;
+    confirmarAcao('Apagar esta tarefa?', async () => {
+      const r = await api(base() + '/tasks/' + id, { method: 'DELETE' });
+      if (!r.ok) {
+        toast((r.data && r.data.erro) || 'Falha ao apagar tarefa.', true);
+      } else {
+        fecharTarefa();
+        toast('Tarefa apagada.');
+        carregarProjeto();
+      }
+    });
+  }
+}
+
+async function adicionarCheck() {
+  const inp = $('newCheck');
+  if (!inp || !inp.value.trim()) return;
+  const r = await api(base() + '/tasks/' + TASK_EDIT.id + '/checklist', {
+    method: 'POST', headers: JSONHDR, body: JSON.stringify({ text: inp.value.trim() }),
+  });
+  if (!r.ok) { toast('Falha ao adicionar item.', true); return; }
+  inp.value = '';
+  await recarregarTarefaAtual();
+}
+
+async function atualizarCheck(id, done) {
+  await api(base() + '/tasks/' + TASK_EDIT.id + '/checklist/' + id, {
+    method: 'PATCH', headers: JSONHDR, body: JSON.stringify({ done }),
+  });
+  await recarregarTarefaAtual();
+}
+
+async function removerCheck(id) {
+  await api(base() + '/tasks/' + TASK_EDIT.id + '/checklist/' + id, { method: 'DELETE' });
+  await recarregarTarefaAtual();
+}
+
+async function adicionarLink() {
+  const title = $('newLinkTitle') ? $('newLinkTitle').value.trim() : '';
+  const url = $('newLinkUrl') ? $('newLinkUrl').value.trim() : '';
+  if (!url) return;
+  const r = await api(base() + '/tasks/' + TASK_EDIT.id + '/links', {
+    method: 'POST', headers: JSONHDR, body: JSON.stringify({ title, url }),
+  });
+  if (!r.ok) { toast((r.data && r.data.erro) || 'Link inválido (use http:// ou https://).', true); return; }
+  if ($('newLinkTitle')) $('newLinkTitle').value = '';
+  if ($('newLinkUrl')) $('newLinkUrl').value = '';
+  await recarregarTarefaAtual();
+}
+
+async function removerLink(id) {
+  await api(base() + '/tasks/' + TASK_EDIT.id + '/links/' + id, { method: 'DELETE' });
+  await recarregarTarefaAtual();
+}
+
+async function adicionarComentario() {
+  const inp = $('newComment');
+  if (!inp || !inp.value.trim()) return;
+  const r = await api(base() + '/tasks/' + TASK_EDIT.id + '/comments', {
+    method: 'POST', headers: JSONHDR, body: JSON.stringify({ body: inp.value.trim() }),
+  });
+  if (!r.ok) { toast('Falha ao comentar.', true); return; }
+  inp.value = '';
+  await recarregarTarefaAtual();
+}
+
+async function adicionarDependencia() {
+  const sel = $('newDepTask');
+  if (!sel || !sel.value) return;
+  const depId = Number(sel.value);
+  const r = await api(base() + '/tasks/' + TASK_EDIT.id + '/dependencies', {
+    method: 'POST', headers: JSONHDR, body: JSON.stringify({ depends_on_task_id: depId }),
+  });
+  if (!r.ok) { toast((r.data && r.data.erro) || 'Falha ao vincular dependência.', true); return; }
+  toast('Dependência adicionada.');
+  await recarregarTarefaAtual();
+}
+
+async function removerDependencia(depId) {
+  const r = await api(base() + '/tasks/' + TASK_EDIT.id + '/dependencies/' + depId, { method: 'DELETE' });
+  if (!r.ok) { toast((r.data && r.data.erro) || 'Falha ao remover dependência.', true); return; }
+  toast('Dependência removida.');
+  await recarregarTarefaAtual();
+}
+
+async function recarregarTarefaAtual() {
+  if (!TASK_EDIT || TASK_EDIT.isNew) return;
+  const r = await api(base() + '/tasks/' + TASK_EDIT.id);
+  if (r.ok) {
+    TASK_EDIT = r.data;
+    renderTaskModal();
+  }
+}
+
+// ─── Equipe do Setor ───────────────────────────────────────────────────────
+
+function renderSpaceMemberChip(sm) {
+  const cor = sm.color || '#3ddbd9';
+  const inicial = (sm.name || '?').trim().charAt(0).toUpperCase();
+  const lead = sm.is_lead ? '<span class="lead-badge">Líder</span>' : '';
+  return '<span class="member-avatar-chip" title="' + esc(sm.name) + '">' +
+    '<span class="member-avatar-circle" style="background:' + esc(cor) + '">' + esc(inicial) + '</span>' +
+    esc(sm.name) + lead +
+  '</span>';
+}
+
+function espacoDoProjetoAtual() {
+  const p = currentProject();
+  let espaco = null;
+  if (p && p.space_id) espaco = spaceById(p.space_id);
+  return espaco;
+}
+
+async function carregarEquipeSetor() {
+  const barra = $('spaceTeamBar');
+  const lista = $('spaceMemberAvatars');
+  if (barra && lista) {
+    const espaco = espacoDoProjetoAtual();
+    if (!espaco) {
+      barra.hidden = true;
+      lista.innerHTML = '';
+    } else {
+      const r = await api(base() + '/spaces/' + espaco.id + '/members');
+      if (r.ok && Array.isArray(r.data) && r.data.length) {
+        barra.hidden = false;
+        lista.innerHTML = r.data.map(renderSpaceMemberChip).join('');
+      } else {
+        barra.hidden = true;
+        lista.innerHTML = '';
+      }
+    }
+  }
+}
+
+function renderSpaceMembersModal() {
+  const lista = $('spaceMembersList');
+  const select = $('selectNewSpaceMember');
+  const botao = $('btnAddSpaceMember');
+  const espaco = espacoDoProjetoAtual();
+  if (lista && select && botao) {
+    if (!espaco) {
+      lista.innerHTML = '<div class="empty" style="padding:16px;">Vincule o projeto a um setor para gerenciar pessoas.</div>';
+      select.innerHTML = '<option value="">Sem setor</option>';
+      select.disabled = true;
+      botao.disabled = true;
+    } else {
+      const ids = new Set(SPACE_MEMBERS.map(sm => sm.member_id));
+      const disponiveis = MEMBERS.filter(m => !ids.has(m.id));
+      if (SPACE_MEMBERS.length) {
+        lista.innerHTML = SPACE_MEMBERS.map(sm =>
+          '<div class="space-member-row">' +
+            renderSpaceMemberChip(sm) +
+            '<span style="flex:1"></span>' +
+            '<button type="button" class="btn btn-sm btn-danger" data-remove-space-member="' + sm.member_id + '">Remover</button>' +
+          '</div>'
+        ).join('');
+      } else {
+        lista.innerHTML = '<div class="empty" style="padding:16px;">Nenhuma pessoa no setor ainda.</div>';
+      }
+      if (disponiveis.length) {
+        select.innerHTML = disponiveis.map(m => '<option value="' + m.id + '">' + esc(m.name) + '</option>').join('');
+      } else {
+        select.innerHTML = '<option value="">Todas as pessoas já estão no setor</option>';
+      }
+      select.disabled = disponiveis.length === 0;
+      botao.disabled = disponiveis.length === 0;
+    }
+  }
+}
+
+async function abrirGerenciarEquipe() {
+  const espaco = espacoDoProjetoAtual();
+  if (!espaco) {
+    toast('Vincule o projeto a um setor para gerenciar pessoas.', true);
+  } else {
+    $('spaceMembersTitle').textContent = 'Equipe do setor · ' + espaco.name;
+    $('spaceMembersOverlay').hidden = false;
+    const r = await api(base() + '/spaces/' + espaco.id + '/members');
+    SPACE_MEMBERS = r.ok && Array.isArray(r.data) ? r.data : [];
+    renderSpaceMembersModal();
+  }
+}
+
+async function adicionarMembroSetor() {
+  const espaco = espacoDoProjetoAtual();
+  const select = $('selectNewSpaceMember');
+  if (espaco && select && select.value) {
+    const membroId = Number(select.value);
+    const lider = $('checkNewSpaceMemberLead') ? $('checkNewSpaceMemberLead').checked : false;
+    const r = await api(base() + '/spaces/' + espaco.id + '/members', {
+      method: 'POST', headers: JSONHDR,
+      body: JSON.stringify({ member_id: membroId, is_lead: lider }),
+    });
+    if (!r.ok) {
+      toast((r.data && r.data.erro) || 'Falha ao adicionar pessoa.', true);
+    } else {
+      if ($('checkNewSpaceMemberLead')) $('checkNewSpaceMemberLead').checked = false;
+      const recarregado = await api(base() + '/spaces/' + espaco.id + '/members');
+      SPACE_MEMBERS = recarregado.ok && Array.isArray(recarregado.data) ? recarregado.data : SPACE_MEMBERS;
+      renderSpaceMembersModal();
+      carregarEquipeSetor();
+      toast('Pessoa adicionada ao setor.');
+    }
+  }
+}
+
+async function removerMembroSetor(memberId) {
+  const espaco = espacoDoProjetoAtual();
+  if (espaco) {
+    const r = await api(base() + '/spaces/' + espaco.id + '/members/' + memberId, { method: 'DELETE' });
+    if (!r.ok) {
+      toast((r.data && r.data.erro) || 'Falha ao remover pessoa.', true);
+    } else {
+      SPACE_MEMBERS = SPACE_MEMBERS.filter(sm => sm.member_id !== memberId);
+      renderSpaceMembersModal();
+      carregarEquipeSetor();
+      toast('Pessoa removida do setor.');
+    }
+  }
+}
+
+// ─── Sprints ───────────────────────────────────────────────────────────────
+
+async function criarSprint() {
+  const nome = $('sprintName').value.trim();
+  if (!nome) { toast('O nome da sprint é obrigatório.', true); return; }
+  const payload = {
+    name: nome,
+    goal: $('sprintGoal').value.trim(),
+    starts_on: toIsoDate($('sprintStart').value),
+    ends_on: toIsoDate($('sprintEnd').value),
+  };
+  const r = await api(base() + '/projects/' + currentProjectId + '/sprints', {
+    method: 'POST', headers: JSONHDR, body: JSON.stringify(payload),
+  });
+  if (!r.ok) { toast((r.data && r.data.erro) || 'Falha ao criar sprint.', true); return; }
+  $('sprintName').value = '';
+  $('sprintGoal').value = '';
+  $('sprintStart').value = '';
+  $('sprintEnd').value = '';
+  toast('Sprint criada.');
+  carregarProjeto();
+}
+
+async function iniciarSprint(id) {
+  const r = await api(base() + '/projects/' + currentProjectId + '/sprints/' + id + '/start', { method: 'POST' });
+  if (!r.ok) { toast((r.data && r.data.erro) || 'Falha ao iniciar sprint.', true); return; }
+  toast('Sprint iniciada.');
+  carregarProjeto();
+}
+
+function encerrarSprint(id) {
+  confirmarAcao('Encerrar a sprint? Tarefas pendentes voltam para o backlog.', async () => {
+    const r = await api(base() + '/projects/' + currentProjectId + '/sprints/' + id + '/close', {
+      method: 'POST', headers: JSONHDR, body: JSON.stringify({}),
+    });
+    if (!r.ok) {
+      toast((r.data && r.data.erro) || 'Falha ao encerrar sprint.', true);
+    } else {
+      toast('Sprint encerrada.');
+      carregarProjeto();
+    }
+  });
+}
+
+// ─── Drag & Drop no Kanban ─────────────────────────────────────────────────
+
+function limparEstadoArraste() {
+  document.querySelectorAll('.column').forEach(c => c.classList.remove('drag-over'));
+  document.querySelectorAll('.card.dragging').forEach(c => c.classList.remove('dragging'));
+  if (toqueArraste.timer) {
+    clearTimeout(toqueArraste.timer);
+  }
+  toqueArraste = { timer: null, ativo: false, taskId: null, origem: null, coluna: null };
+  draggedTaskId = null;
+}
+
+function colunaNoPonto(x, y) {
+  const elementos = document.elementsFromPoint(x, y);
+  let coluna = null;
+  for (let i = 0; i < elementos.length && !coluna; i += 1) {
+    const alvo = elementos[i];
+    if (alvo.closest) coluna = alvo.closest('.column');
+  }
+  return coluna;
+}
+
+function bindDragToque() {
+  document.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'touch') {
+      const card = e.target.closest('.card');
+      const board = $('board');
+      if (card && board && board.contains(card)) {
+        limparEstadoArraste();
+        toqueArraste.origem = { x: e.clientX, y: e.clientY };
+        toqueArraste.taskId = Number(card.dataset.taskId);
+        toqueArraste.timer = setTimeout(() => {
+          toqueArraste.ativo = true;
+          draggedTaskId = toqueArraste.taskId;
+          card.classList.add('dragging');
+          if (typeof navigator.vibrate === 'function') navigator.vibrate(15);
+        }, 320);
+      }
+    }
+  });
+
+  document.addEventListener('pointermove', e => {
+    if (e.pointerType === 'touch' && toqueArraste.timer && toqueArraste.origem) {
+      const dx = e.clientX - toqueArraste.origem.x;
+      const dy = e.clientY - toqueArraste.origem.y;
+      if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
+        clearTimeout(toqueArraste.timer);
+        toqueArraste.timer = null;
+      }
+    }
+    if (toqueArraste.ativo) {
+      e.preventDefault();
+      const coluna = colunaNoPonto(e.clientX, e.clientY);
+      if (coluna !== toqueArraste.coluna) {
+        document.querySelectorAll('.column').forEach(c => c.classList.remove('drag-over'));
+        if (coluna) coluna.classList.add('drag-over');
+        toqueArraste.coluna = coluna;
+      }
+    }
+  }, { passive: false });
+
+  document.addEventListener('pointerup', async e => {
+    if (e.pointerType === 'touch') {
+      const estavaAtivo = toqueArraste.ativo;
+      const coluna = toqueArraste.coluna;
+      const taskId = draggedTaskId;
+      if (estavaAtivo && coluna && taskId) {
+        dragMoved = true;
+        limparEstadoArraste();
+        await moverTask(taskId, { column_id: Number(coluna.dataset.columnId) });
+      } else {
+        limparEstadoArraste();
+        if (estavaAtivo) dragMoved = true;
+      }
+      if (estavaAtivo) {
+        setTimeout(() => { dragMoved = false; }, 250);
+      }
+    }
+  });
+
+  document.addEventListener('pointercancel', e => {
+    if (e.pointerType === 'touch') limparEstadoArraste();
+  });
+
+  document.addEventListener('contextmenu', e => {
+    if (toqueArraste.ativo) e.preventDefault();
+  });
+}
+
+function bindDrag() {
+  document.addEventListener('dragstart', e => {
+    const card = e.target.closest('.card');
+    if (!card) return;
+    draggedTaskId = Number(card.dataset.taskId);
+    dragMoved = false;
+    card.classList.add('dragging');
+    e.dataTransfer.setData('text/plain', String(draggedTaskId));
+    e.dataTransfer.effectAllowed = 'move';
+  });
+
+  document.addEventListener('dragend', e => {
+    const card = e.target.closest('.card');
+    if (card) card.classList.remove('dragging');
+    document.querySelectorAll('.column').forEach(c => c.classList.remove('drag-over'));
+  });
+
+  document.addEventListener('dragover', e => {
+    const col = e.target.closest('.column');
+    if (col) {
+      e.preventDefault();
+      col.classList.add('drag-over');
+    }
+  });
+
+  document.addEventListener('dragleave', e => {
+    const col = e.target.closest('.column');
+    if (col && !col.contains(e.relatedTarget)) {
+      col.classList.remove('drag-over');
+    }
+  });
+
+  document.addEventListener('drop', async e => {
+    const col = e.target.closest('.column');
+    if (!col || !draggedTaskId) return;
+    e.preventDefault();
+    const taskId = draggedTaskId;
+    const colId = Number(col.dataset.columnId);
+    dragMoved = true;
+    limparEstadoArraste();
+    await moverTask(taskId, { column_id: colId });
+    setTimeout(() => { dragMoved = false; }, 250);
+  });
+
+  bindDragToque();
+}
+
+async function moverTask(taskId, payload) {
+  const t = TASK_CACHE[taskId];
+  const r = await api(base() + '/tasks/' + taskId + '/move', {
+    method: 'POST',
+    headers: JSONHDR,
+    body: JSON.stringify(Object.assign({ version: t ? t.version : 1 }, payload)),
+  });
+  if (!r.ok) { toast((r.data && r.data.erro) || 'Falha ao mover tarefa.', true); return; }
+  carregarProjeto();
+}
+
+// ─── Eventos e Inicialização ───────────────────────────────────────────────
+
+function alternarSidebar() {
+  const shell = document.querySelector('.app-shell');
+  const sidebar = $('appSidebar');
+  const backdrop = $('sidebarBackdrop');
+  const mobile = window.matchMedia('(max-width: 768px)').matches;
+  if (shell && sidebar) {
+    if (mobile) {
+      const aberto = sidebar.classList.toggle('open');
+      if (backdrop) backdrop.hidden = !aberto;
+    } else {
+      shell.classList.toggle('sidebar-hidden');
+    }
+  }
+}
+
+function fecharSidebarMobile() {
+  const sidebar = $('appSidebar');
+  const backdrop = $('sidebarBackdrop');
+  if (sidebar) sidebar.classList.remove('open');
+  if (backdrop) backdrop.hidden = true;
+}
+
+function novaTarefaPrimeiraColuna() {
+  const primeira = BOARD && BOARD.columns && BOARD.columns[0];
+  novaTarefa(primeira ? primeira.id : null);
+}
+
+function estaDigitando() {
+  const el = document.activeElement;
+  let digitando = false;
+  if (el) {
+    const tag = el.tagName;
+    digitando = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+  }
+  return digitando;
+}
+
+function tratarAtalhos(e) {
+  if (e.key === 'Escape') {
+    if (!$('taskOverlay').hidden) {
+      fecharTarefa();
+    } else if (!$('spaceOverlay').hidden) {
+      $('spaceOverlay').hidden = true;
+    } else if (!$('projectOverlay').hidden) {
+      $('projectOverlay').hidden = true;
+    } else if (!$('spaceMembersOverlay').hidden) {
+      $('spaceMembersOverlay').hidden = true;
+    } else if (FILTER_PANEL_ABERTO) {
+      FILTER_PANEL_ABERTO = false;
+      atualizarFiltrosUI();
+    } else {
+      fecharSidebarMobile();
+    }
+  } else if (!estaDigitando() && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.key === 'n' || e.key === 'N') {
+      e.preventDefault();
+      novaTarefaPrimeiraColuna();
+    } else if (e.key === '/') {
+      e.preventDefault();
+      $('filterSearch').focus();
+      $('filterSearch').select();
+    }
+  }
+}
+
+function bindEvents() {
+  $('sidebarToggle').addEventListener('click', alternarSidebar);
+  const btnCollapse = $('btnCollapseSidebar');
+  if (btnCollapse) {
+    btnCollapse.addEventListener('click', () => {
+      const shell = document.querySelector('.app-shell');
+      if (shell) {
+        shell.classList.toggle('sidebar-collapsed');
+        atualizarIndicadorRolagem();
+      }
+    });
+  }
+  const backdrop = $('sidebarBackdrop');
+  if (backdrop) backdrop.addEventListener('click', fecharSidebarMobile);
+
+  $('btnOpenSpaceModal').addEventListener('click', openCreateSpaceModal);
+  $('spaceClose').addEventListener('click', () => { $('spaceOverlay').hidden = true; });
+  $('spaceCancel').addEventListener('click', () => { $('spaceOverlay').hidden = true; });
+  $('spaceSave').addEventListener('click', salvarEspaco);
+  $('spaceDelete').addEventListener('click', apagarEspaco);
+
+  $('spacesTree').addEventListener('click', e => {
+    const add = e.target.closest('[data-add-proj-space]');
+    const edit = e.target.closest('[data-edit-space]');
+    const vazio = e.target.closest('[data-empty-create-space]');
+    const vazioProj = e.target.closest('[data-empty-add-proj]');
+    const selecionar = e.target.closest('[data-select-proj]');
+    const alternar = e.target.closest('[data-toggle-space]');
+    if (add) {
+      const spaceId = add.dataset.addProjSpace ? Number(add.dataset.addProjSpace) : null;
+      openCreateProjectModal(spaceId);
+    } else if (edit) {
+      openEditSpaceModal(Number(edit.dataset.editSpace));
+    } else if (vazio) {
+      openCreateSpaceModal();
+    } else if (vazioProj) {
+      const spaceId = vazioProj.dataset.emptyAddProj ? Number(vazioProj.dataset.emptyAddProj) : null;
+      openCreateProjectModal(spaceId);
+    } else if (selecionar) {
+      const id = Number(selecionar.dataset.selectProj);
+      if (id !== currentProjectId) {
+        currentProjectId = id;
+        ULTIMO_PROJETO_CARREGADO = null;
+        renderSpacesSidebar();
+        carregarProjeto();
+      }
+      fecharSidebarMobile();
+    } else if (alternar) {
+      alternarEspacoSidebar(alternar.dataset.toggleSpace);
+    }
+  });
+
+  $('spacesTree').addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      const alternar = e.target.closest('[data-toggle-space]');
+      if (alternar && e.target === alternar) {
+        e.preventDefault();
+        alternarEspacoSidebar(alternar.dataset.toggleSpace);
+      }
+    }
+  });
+
+  $('btnEditContext').addEventListener('click', openEditProjectModal);
+  const btnNewProject = $('btnNewProject');
+  if (btnNewProject) {
+    btnNewProject.addEventListener('click', () => openCreateProjectModal(null));
+  }
+  $('projectClose').addEventListener('click', () => { $('projectOverlay').hidden = true; });
+  $('projectCancel').addEventListener('click', () => { $('projectOverlay').hidden = true; });
+  $('projectSave').addEventListener('click', salvarProjeto);
+  $('projectDelete').addEventListener('click', apagarProjeto);
+
+  const btnGerenciarEquipe = $('btnManageSpaceMembers');
+  if (btnGerenciarEquipe) btnGerenciarEquipe.addEventListener('click', abrirGerenciarEquipe);
+  $('spaceMembersClose').addEventListener('click', () => { $('spaceMembersOverlay').hidden = true; });
+  $('spaceMembersDone').addEventListener('click', () => { $('spaceMembersOverlay').hidden = true; });
+  $('btnAddSpaceMember').addEventListener('click', adicionarMembroSetor);
+  $('spaceMembersList').addEventListener('click', e => {
+    const remover = e.target.closest('[data-remove-space-member]');
+    if (remover) removerMembroSetor(Number(remover.dataset.removeSpaceMember));
+  });
+  $('spaceMembersOverlay').addEventListener('click', e => {
+    if (e.target === $('spaceMembersOverlay')) $('spaceMembersOverlay').hidden = true;
+  });
+
+  $('btnTopNewTask').addEventListener('click', novaTarefaPrimeiraColuna);
+  $('btnBacklogTask').addEventListener('click', () => novaTarefa(null));
+
+  document.querySelectorAll('.tab').forEach(tab => {
+    tab.addEventListener('click', () => switchView(tab.dataset.view));
+  });
+
+  $('btnToggleFilters').addEventListener('click', () => {
+    FILTER_PANEL_ABERTO = !FILTER_PANEL_ABERTO;
+    atualizarFiltrosUI();
+  });
+  $('filterClear').addEventListener('click', limparFiltros);
+  $('filterSearch').addEventListener('input', e => {
+    FILTERS.search = e.target.value.trim();
+    atualizarFiltrosUI();
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      carregarProjeto();
+    }, 280);
+  });
+  $('filterAssignee').addEventListener('change', e => {
+    FILTERS.assignee = e.target.value;
+    carregarProjeto();
+  });
+  $('filterLabel').addEventListener('change', e => {
+    FILTERS.label = e.target.value;
+    carregarProjeto();
+  });
+  $('filterSprint').addEventListener('change', e => {
+    FILTERS.sprint = e.target.value;
+    carregarProjeto();
+  });
+  $('filterPriority').addEventListener('change', e => {
+    FILTERS.priority = e.target.value;
+    carregarProjeto();
+  });
+
+  $('board').addEventListener('click', async e => {
+    if (dragMoved) return;
+    const add = e.target.closest('[data-add-column]');
+    const retry = e.target.closest('[data-retry-board]');
+    const criar = e.target.closest('[data-create-first-project]');
+    const criarSetor = e.target.closest('[data-create-first-space]');
+    const showQuick = e.target.closest('[data-show-quick-add]');
+    const cancelQuick = e.target.closest('[data-cancel-quick-add]');
+    const submitQuick = e.target.closest('[data-submit-quick-add]');
+
+    if (showQuick) {
+      const colId = showQuick.dataset.showQuickAdd;
+      showQuick.style.display = 'none';
+      const form = $('quickAddForm-' + colId);
+      if (form) {
+        form.classList.add('open');
+        const inp = $('quickAddInput-' + colId);
+        if (inp) { inp.focus(); }
+      }
+    } else if (cancelQuick) {
+      const colId = cancelQuick.dataset.cancelQuickAdd;
+      const form = $('quickAddForm-' + colId);
+      if (form) form.classList.remove('open');
+      const btn = document.querySelector('[data-show-quick-add="' + colId + '"]');
+      if (btn) btn.style.display = '';
+    } else if (submitQuick) {
+      const colId = Number(submitQuick.dataset.submitQuickAdd);
+      await executarQuickAdd(colId);
+    } else if (add) {
+      novaTarefa(Number(add.dataset.addColumn));
+    } else if (retry) {
+      carregarProjeto();
+    } else if (criar) {
+      openCreateProjectModal(null);
+    } else if (criarSetor) {
+      openCreateSpaceModal();
+    } else {
+      const card = e.target.closest('[data-task-id]');
+      if (card) abrirTarefa(Number(card.dataset.taskId));
+    }
+  });
+
+  async function executarQuickAdd(colId) {
+    const inp = $('quickAddInput-' + colId);
+    if (!inp) return;
+    const titulo = inp.value.trim();
+    if (!titulo) return;
+    const payload = {
+      title: titulo,
+      column_id: colId,
+      priority: 'media',
+    };
+    const r = await api(base() + '/projects/' + currentProjectId + '/tasks', {
+      method: 'POST', headers: JSONHDR, body: JSON.stringify(payload),
+    });
+    if (!r.ok) {
+      toast((r.data && r.data.erro) || 'Falha ao criar tarefa rápida.', true);
+    } else {
+      inp.value = '';
+      toast('Tarefa criada!');
+      carregarProjeto();
+    }
+  }
+
+  $('board').addEventListener('keydown', async e => {
+    if (e.target.classList.contains('quick-add-input')) {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        const colId = Number(e.target.id.replace('quickAddInput-', ''));
+        await executarQuickAdd(colId);
+      } else if (e.key === 'Escape') {
+        const colId = e.target.id.replace('quickAddInput-', '');
+        const form = $('quickAddForm-' + colId);
+        if (form) form.classList.remove('open');
+        const btn = document.querySelector('[data-show-quick-add="' + colId + '"]');
+        if (btn) btn.style.display = '';
+      }
+      return;
+    }
+    if (e.key === 'Enter') {
+      const card = e.target.closest('[data-task-id]');
+      if (card) {
+        e.preventDefault();
+        abrirTarefa(Number(card.dataset.taskId));
+      }
+    }
+  });
+
+  $('board').addEventListener('scroll', atualizarIndicadorRolagem);
+
+  $('backlog').addEventListener('click', e => {
+    if (dragMoved) return;
+    const vazio = e.target.closest('[data-empty-backlog]');
+    const limpar = e.target.closest('[data-limpar-filtros]');
+    const abrir = e.target.closest('[data-open-task]');
+    const boardBtn = e.target.closest('[data-to-board]');
+    if (vazio) {
+      novaTarefa(null);
+    } else if (limpar) {
+      limparFiltros();
+    } else if (abrir) {
+      abrirTarefa(Number(abrir.dataset.openTask));
+    } else if (boardBtn) {
+      const primeira = BOARD && BOARD.columns && BOARD.columns[0];
+      if (primeira) {
+        moverTask(Number(boardBtn.dataset.toBoard), { column_id: primeira.id });
+      } else {
+        toast('Crie uma coluna no projeto.', true);
+      }
+    }
+  });
+
+  $('backlog').addEventListener('change', async e => {
+    const sel = e.target.closest('[data-sprint-task]');
+    if (!sel) return;
+    const id = Number(sel.dataset.sprintTask);
+    const sprintId = sel.value ? Number(sel.value) : null;
+    const r = await api(base() + '/tasks/' + id, {
+      method: 'PATCH', headers: JSONHDR, body: JSON.stringify({ sprint_id: sprintId }),
+    });
+    if (!r.ok) {
+      toast((r.data && r.data.erro) || 'Falha ao mover sprint.', true);
+    } else {
+      toast('Sprint atualizada.');
+      carregarProjeto();
+    }
+  });
+
+  $('btnNewSprint').addEventListener('click', criarSprint);
+  $('sprints').addEventListener('click', e => {
+    const foco = e.target.closest('[data-focus-sprint]');
+    const start = e.target.closest('[data-start-sprint]');
+    const close = e.target.closest('[data-close-sprint]');
+    if (foco) {
+      $('sprintName').focus();
+      $('sprintName').scrollIntoView({ block: 'center' });
+    } else if (start) {
+      iniciarSprint(Number(start.dataset.startSprint));
+    } else if (close) {
+      encerrarSprint(Number(close.dataset.closeSprint));
+    }
+  });
+
+  $('metrics').addEventListener('click', e => {
+    if (e.target.closest('[data-retry-metrics]')) carregarMetricas();
+  });
+
+  $('taskClose').addEventListener('click', fecharTarefa);
+  $('taskCancel').addEventListener('click', fecharTarefa);
+  $('taskSave').addEventListener('click', salvarTarefa);
+  $('taskDelete').addEventListener('click', apagarTarefa);
+
+  $('taskBody').addEventListener('click', async e => {
+    const btnAddDep = e.target.closest('#btnAddDep');
+    const btnDelDep = e.target.closest('[data-del-dep]');
+    if (btnAddDep) {
+      await adicionarDependencia();
+    } else if (btnDelDep) {
+      await removerDependencia(Number(btnDelDep.dataset.delDep));
+    }
+  });
+
+  $('taskOverlay').addEventListener('click', e => {
+    if (e.target === $('taskOverlay')) fecharTarefa();
+  });
+  $('spaceOverlay').addEventListener('click', e => {
+    if (e.target === $('spaceOverlay')) $('spaceOverlay').hidden = true;
+  });
+  $('projectOverlay').addEventListener('click', e => {
+    if (e.target === $('projectOverlay')) $('projectOverlay').hidden = true;
+  });
+
+  document.addEventListener('keydown', tratarAtalhos);
+  window.addEventListener('resize', () => {
+    sincronizarPainelFiltros();
+    const shell = document.querySelector('.app-shell');
+    if (window.matchMedia('(max-width: 768px)').matches) {
+      if (shell) shell.classList.remove('sidebar-hidden');
+    } else {
+      fecharSidebarMobile();
+    }
+    atualizarIndicadorRolagem();
+  });
+
+  bindDrag();
+}
+
+function init() {
+  renderSpacesSidebar();
+  renderProjectHeader();
+  atualizarFiltrosUI();
+  bindEvents();
+  if (currentProjectId) {
+    carregarProjeto();
+  } else {
+    renderBoardVazio();
+  }
+}
+
+init();

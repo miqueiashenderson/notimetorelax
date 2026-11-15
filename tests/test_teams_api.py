@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from database import get_or_create_user, add_member, get_teams, get_schedule_entries
@@ -36,6 +38,12 @@ class TestEscalaPage:
     def test_dashboard_links_to_escala(self, client, workspace, members):
         resp = client.get(f"/workspace/{workspace.slug}")
         assert f"/workspace/{workspace.slug}/escala" in resp.text
+
+    def test_static_escala_js_served(self, client):
+        resp = client.get("/static/escala.js")
+        assert resp.status_code == 200
+        assert "javascript" in resp.headers.get("content-type", "")
+        assert "DADOS_ESCALA" in resp.text
 
 
 class TestTeamsAPI:
@@ -211,8 +219,12 @@ class TestWorkspaceAdmins:
         client.cookies.set("user_session", mm._make_user_session_token(cap_user.id))
         resp = client.get(f"/workspace/{workspace.slug}/escala")
         assert resp.status_code == 200
-        assert "const IS_ADMIN = true;" in resp.text
-        assert "const IS_OWNER = false;" in resp.text
+        inicio = resp.text.index('id="escala-data"')
+        inicio = resp.text.index(">", inicio) + 1
+        fim = resp.text.index("</script>", inicio)
+        dados = json.loads(resp.text[inicio:fim])
+        assert dados["is_admin"] is True
+        assert dados["is_owner"] is False
         assert '"badge"' not in resp.text  # sanity: payload é JSON puro
 
 
@@ -372,6 +384,33 @@ class TestScheduleAPI:
         )
         assert resp.status_code == 400
 
+    def test_create_entry_duplicate_team_slot_rejected(self, client, workspace, session):
+        owner, tid, leader_user, busy_m = self._setup(client, workspace, session)
+        payload = {"team_id": tid, "day": 0, "slot": 0}
+        assert client.post(f"/api/workspace/{workspace.slug}/schedule", json=payload).status_code == 200
+        resp = client.post(f"/api/workspace/{workspace.slug}/schedule", json=payload)
+        assert resp.status_code == 409
+        assert "já está escalada" in resp.json()["erro"]
+        assert len(get_schedule_entries(workspace.id)) == 1
+
+    def test_update_entry_duplicate_team_slot_rejected(self, client, workspace, session):
+        owner, tid, leader_user, busy_m = self._setup(client, workspace, session)
+        first = client.post(
+            f"/api/workspace/{workspace.slug}/schedule",
+            json={"team_id": tid, "day": 0, "slot": 0},
+        ).json()["id"]
+        second = client.post(
+            f"/api/workspace/{workspace.slug}/schedule",
+            json={"team_id": tid, "day": 0, "slot": 1},
+        ).json()["id"]
+        resp = client.patch(
+            f"/api/workspace/{workspace.slug}/schedule/{second}",
+            json={"day": 0, "slot": 0},
+        )
+        assert resp.status_code == 409
+        entradas = get_schedule_entries(workspace.id)
+        assert sorted((e.id, e.slot) for e in entradas) == sorted([(first, 0), (second, 1)])
+
     def test_create_entry_team_from_other_workspace(self, client, workspace, session):
         from database import Workspace, create_team
         owner, tid, leader_user, busy_m = self._setup(client, workspace, session)
@@ -505,6 +544,51 @@ class TestScheduleBulkAPI:
         assert resp.json()["created"] == 1
         assert resp.json()["skipped"] == 1
         assert len(get_schedule_entries(workspace.id)) == 3
+
+    def test_bulk_creates_multiple_teams_in_same_cell(self, client, workspace, session):
+        """O mesmo bloco de horário aceita várias equipes (uma entrada por equipe)."""
+        owner, tid, leader_user, m = self._setup(client, workspace, session)
+        outro_tid = client.post(
+            f"/api/workspace/{workspace.slug}/teams", json={"name": "B"}
+        ).json()["id"]
+        resp = client.post(
+            f"/api/workspace/{workspace.slug}/schedule/bulk",
+            json={
+                "team_ids": [tid, outro_tid],
+                "task": "Mutirão",
+                "status": "planejado",
+                "cells": [[0, 0]],
+            },
+        )
+        assert resp.status_code == 200
+        data = resp.json()
+        assert data["created"] == 2
+        assert data["skipped"] == 0
+        assert {e["team_id"] for e in data["entries"]} == {tid, outro_tid}
+        # O retorno traz os campos completos, necessários para renderizar o chip
+        # sem recarregar a escala.
+        assert all(e["task"] == "Mutirão" for e in data["entries"])
+        assert all(e["status"] == "planejado" for e in data["entries"])
+
+        salvas = get_schedule_entries(workspace.id)
+        assert len(salvas) == 2
+        assert {(e.team_id, e.day, e.slot) for e in salvas} == {
+            (tid, 0, 0),
+            (outro_tid, 0, 0),
+        }
+
+    def test_bulk_multi_team_requires_permission_for_all(self, client, workspace, session):
+        owner, tid, leader_user, m = self._setup(client, workspace, session)
+        outro_tid = client.post(
+            f"/api/workspace/{workspace.slug}/teams", json={"name": "B"}
+        ).json()["id"]
+        _login(client, "sub-lia", "lia@x.com", "Lia")
+        resp = client.post(
+            f"/api/workspace/{workspace.slug}/schedule/bulk",
+            json={"team_ids": [tid, outro_tid], "cells": [[0, 0]]},
+        )
+        assert resp.status_code == 403
+        assert len(get_schedule_entries(workspace.id)) == 0
 
     def test_bulk_conflict_requires_force(self, client, workspace, session):
         owner, tid, leader_user, m = self._setup(client, workspace, session, busy=[[1, 1]])

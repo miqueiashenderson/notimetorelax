@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Run tests
+        env:
+          DEBUG: "1"
+          DATABASE_URL: "sqlite:////tmp/test_horariolivre.db"
+          SESSION_SECRET: "test-secret"
+          GOOGLE_CLIENT_ID: ""
+          GOOGLE_CLIENT_SECRET: ""
+          GOOGLE_REDIRECT_URI: ""
+        run: python -m pytest -q
+      - name: pip-audit
+        run: |
+          pip install pip-audit
+          pip-audit || true
+      - name: Clean clone check
+        run: |
+          test -f models_projects.py
+          test -f projects_db.py
+          test -f static/projetos.js
+          test -f templates/projetos.html

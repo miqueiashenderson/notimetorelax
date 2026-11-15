@@ -1,14 +1,17 @@
-"""Regressão do template da escala (templates/escala.html).
+"""Regressão do template da escala (templates/escala.html + static/escala.js).
 
 O painel de co-donos ficava sempre vazio porque `renderAll()` não chamava
 `renderAdmins()`; com isso o dropdown de candidatos (`#adminPick`) nunca era
 populado e o usuário não via quem poderia promover. Não há testes de JS neste
-projeto, então verificamos a fiação diretamente no template.
+projeto, então verificamos a fiação diretamente no template e no script
+externo (`static/escala.js`).
 """
 import os
 import re
 
-TEMPLATE_PATH = os.path.join(os.path.dirname(__file__), "..", "templates", "escala.html")
+BASE_DIR = os.path.join(os.path.dirname(__file__), "..")
+TEMPLATE_PATH = os.path.join(BASE_DIR, "templates", "escala.html")
+SCRIPT_PATH = os.path.join(BASE_DIR, "static", "escala.js")
 
 
 def _template() -> str:
@@ -16,10 +19,15 @@ def _template() -> str:
         return f.read()
 
 
+def _script() -> str:
+    with open(SCRIPT_PATH, encoding="utf-8") as f:
+        return f.read()
+
+
 def test_render_all_chama_render_admins():
-    html = _template()
-    m = re.search(r"function renderAll\(\)\s*\{([^}]*)\}", html)
-    assert m, "renderAll() não encontrada em escala.html"
+    js = _script()
+    m = re.search(r"function renderAll\(\)\s*\{([^}]*)\}", js)
+    assert m, "renderAll() não encontrada em static/escala.js"
     assert "renderAdmins()" in m.group(1), (
         "renderAll() deve chamar renderAdmins(); caso contrário o painel de "
         "co-donos nunca é renderizado na carga da página."
@@ -30,3 +38,33 @@ def test_painel_de_admins_e_dropdown_existem():
     html = _template()
     for elem in ('id="adminsBox"', 'id="adminsAdd"', 'id="adminPick"', 'id="btnAddAdmin"'):
         assert elem in html, f"elemento ausente no template: {elem}"
+
+
+def test_modal_permite_selecionar_varias_equipes():
+    """O modal de criação deve permitir mais de uma equipe no mesmo bloco."""
+    html = _template()
+    js = _script()
+    for elem in ('id="mTeamsBox"', 'id="mTeamsField"', 'id="mTeamField"'):
+        assert elem in html, f"elemento ausente no template: {elem}"
+    assert "team_ids" in js, (
+        "a criação de bloco deve enviar team_ids para o backend aceitar "
+        "várias equipes no mesmo horário"
+    )
+    assert "selectedTeamIds()" in js, (
+        "o modal deve coletar todas as equipes marcadas antes de salvar"
+    )
+
+
+def test_template_injeta_dados_e_carrega_script_externo():
+    """O JS foi extraído; o template deve injetar os dados e apontar para ele."""
+    html = _template()
+    assert 'id="escala-data"' in html, (
+        "o template deve injetar os dados da escala em #escala-data"
+    )
+    assert "/static/escala.js" in html, (
+        "o template deve carregar o script externo /static/escala.js"
+    )
+    js = _script()
+    assert "DADOS_ESCALA" in js, (
+        "o script externo deve ler os dados injetados pelo template"
+    )

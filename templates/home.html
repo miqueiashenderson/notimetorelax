@@ -1,0 +1,193 @@
+{% extends "base.html" %}
+{% block title %}Início — {{ workspace.name }}{% endblock %}
+{% block content %}
+<header class="page-head">
+  <div>
+    <h1>Início</h1>
+    {% if first_name %}
+    <p class="page-sub">Olá, {{ first_name }}. Acompanhe o desempenho, ranking e entregas do time.</p>
+    {% else %}
+    <p class="page-sub">Painel integrado de projetos, métricas e ranking da equipe.</p>
+    {% endif %}
+  </div>
+  <div class="stat-row">
+    <div class="stat">
+      <span class="stat-value">{{ member_count }}</span>
+      <span class="stat-label">membro(s)</span>
+    </div>
+    {% if metrics and metrics.totals.total_tasks > 0 %}
+    <div class="stat">
+      <span class="stat-value">{{ metrics.totals.completion_rate }}%</span>
+      <span class="stat-label">conclusão</span>
+    </div>
+    {% endif %}
+  </div>
+</header>
+
+{% if not linked and user %}
+<div class="banner-warn">
+  <span>Você ainda não enviou seu comprovante de matrícula.</span>
+  <a class="btn btn-primary" href="/workspace/{{ workspace.slug }}/upload">Enviar comprovante</a>
+</div>
+{% endif %}
+
+<!-- Módulos de Acesso Rápido -->
+<section class="section-block">
+  <div class="module-grid">
+    <a class="module-card" href="/workspace/{{ workspace.slug }}">
+      <span class="module-icon">📅</span>
+      <h2>Disponibilidade</h2>
+      <p>Veja a grade semanal de horários livres e ocupados da equipe.</p>
+    </a>
+    <a class="module-card" href="/workspace/{{ workspace.slug }}/escala">
+      <span class="module-icon">🗓️</span>
+      <h2>Escala</h2>
+      <p>Organize turnos de trabalho, equipes e cobertura por horário.</p>
+    </a>
+    <a class="module-card" href="/workspace/{{ workspace.slug }}/projetos">
+      <span class="module-icon">📋</span>
+      <h2>Projetos</h2>
+      <p>Acompanhe backlog, sprints, quadro Kanban e tarefas.</p>
+    </a>
+    <a class="module-card" href="/workspace/{{ workspace.slug }}/upload">
+      <span class="module-icon">📄</span>
+      <h2>Meu comprovante</h2>
+      <p>Envie ou atualize o PDF de matrícula para preencher seus horários.</p>
+    </a>
+  </div>
+</section>
+
+<!-- Dashboard Geral de Projetos -->
+<section class="section-block">
+  <div class="section-header">
+    <h2>Visão Geral de Demandas</h2>
+    <span class="badge">{{ metrics.totals.total_projects if metrics else 0 }} projeto(s) ativo(s)</span>
+  </div>
+
+  <div class="metrics-grid">
+    <div class="metric-card">
+      <span class="metric-label">Total de Tarefas</span>
+      <span class="metric-value">{{ metrics.totals.total_tasks if metrics else 0 }}</span>
+      <span class="metric-sub">{{ metrics.totals.total_estimate or 0 }} pts estimados</span>
+    </div>
+    <div class="metric-card success">
+      <span class="metric-label">Tarefas Concluídas</span>
+      <span class="metric-value">{{ metrics.totals.done if metrics else 0 }}</span>
+      <span class="metric-sub">{{ metrics.totals.done_estimate or 0 }} pts entregues</span>
+    </div>
+    <div class="metric-card info">
+      <span class="metric-label">Em Aberto</span>
+      <span class="metric-value">{{ metrics.totals.open if metrics else 0 }}</span>
+      <span class="metric-sub">{{ metrics.totals.completion_rate or 0 }}% taxa de entrega</span>
+    </div>
+    <div class="metric-card {{ 'danger' if metrics and metrics.totals.overdue > 0 else '' }}">
+      <span class="metric-label">Atrasadas</span>
+      <span class="metric-value">{{ metrics.totals.overdue if metrics else 0 }}</span>
+      <span class="metric-sub">requer atenção</span>
+    </div>
+  </div>
+</section>
+
+<!-- Grid Duplo: Ranking de Produtividade & Desempenho por Equipe -->
+<div class="dashboard-split">
+  <!-- Ranking de Produtividade -->
+  <section class="section-block ranking-section">
+    <div class="section-header">
+      <h2>🏆 Ranking da Equipe</h2>
+      <span class="badge-accent">Leaderboard</span>
+    </div>
+
+    <div class="ranking-list">
+      {% if metrics and metrics.ranking %}
+        {% for r in metrics.ranking %}
+        <div class="ranking-item {{ 'rank-1' if r.rank == 1 else ('rank-2' if r.rank == 2 else ('rank-3' if r.rank == 3 else '')) }}">
+          <div class="rank-pos">
+            {% if r.rank == 1 %}🥇
+            {% elif r.rank == 2 %}🥈
+            {% elif r.rank == 3 %}🥉
+            {% else %}#{{ r.rank }}
+            {% endif %}
+          </div>
+          <div class="rank-avatar" style="background: {{ r.color }};">
+            {{ r.name[:2]|upper }}
+          </div>
+          <div class="rank-info">
+            <div class="rank-name-row">
+              <strong class="rank-name">{{ r.name }}</strong>
+              <span class="rank-points">{{ r.points }} pts</span>
+            </div>
+            <div class="rank-meta">
+              <span>{{ r.done }}/{{ r.total }} concl.</span>
+              <span>•</span>
+              <span class="{{ 'text-green' if r.on_time_rate >= 80 else 'text-dim' }}">{{ r.on_time_rate }}% pontual</span>
+              {% if r.overdue > 0 %}
+              <span>•</span>
+              <span class="text-red">{{ r.overdue }} atrasada(s)</span>
+              {% endif %}
+            </div>
+          </div>
+        </div>
+        {% endfor %}
+      {% else %}
+        <div class="empty-state">Nenhum membro pontuando ainda.</div>
+      {% endif %}
+    </div>
+  </section>
+
+  <!-- Desempenho por Equipe e Projetos -->
+  <section class="section-block teams-section">
+    <div class="section-header">
+      <h2>👥 Desempenho por Equipe</h2>
+      <span class="badge">Setores & Times</span>
+    </div>
+
+    <div class="teams-list">
+      {% if metrics and metrics.teams %}
+        {% for tm in metrics.teams %}
+        <div class="team-card">
+          <div class="team-header">
+            <span class="team-bullet" style="background: {{ tm.color }};"></span>
+            <strong class="team-name">{{ tm.name }}</strong>
+            <span class="team-score">{{ tm.points }} pts</span>
+          </div>
+          <div class="team-progress-wrap">
+            <div class="progress-bar">
+              <div class="progress-fill" style="width: {{ tm.rate }}%; background: {{ tm.color }};"></div>
+            </div>
+            <span class="progress-label">{{ tm.done }}/{{ tm.total }} ({{ tm.rate }}%)</span>
+          </div>
+          <div class="team-footer">
+            <span>{{ tm.open }} em andamento</span>
+            {% if tm.overdue > 0 %}
+            <span class="text-red">{{ tm.overdue }} atrasada(s)</span>
+            {% endif %}
+          </div>
+        </div>
+        {% endfor %}
+      {% else %}
+        <div class="empty-state">Nenhuma equipe cadastrada ainda.</div>
+      {% endif %}
+    </div>
+
+    <!-- Resumo dos Projetos Ativos -->
+    {% if metrics and metrics.projects %}
+    <div class="projects-subblock">
+      <div class="section-header" style="margin-top: 24px;">
+        <h3>Projetos Ativos</h3>
+      </div>
+      <div class="project-pills">
+        {% for p in metrics.projects %}
+        <a href="/workspace/{{ workspace.slug }}/projetos?project={{ p.id }}" class="project-pill">
+          <span class="project-bullet" style="background: {{ p.color }};"></span>
+          <span class="project-title">{{ p.name }}</span>
+          <span class="project-stat">{{ p.done }}/{{ p.total }}</span>
+        </a>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
+  </section>
+</div>
+
+{% endblock %}
+

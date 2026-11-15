@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{% block title %}NoTimeToRelax{% endblock %}</title>
+<link rel="stylesheet" href="/static/base.css">
+{% block head %}{% endblock %}
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar">
+    <div class="brand">NoTimeToRelax</div>
+    <div class="ws-name" title="{{ workspace.name }}">{{ workspace.name }}</div>
+    <nav>
+      <a href="/workspace/{{ workspace.slug }}/home" {% if active == 'home' %}aria-current="page" class="active"{% endif %}>Início</a>
+      <a href="/workspace/{{ workspace.slug }}" {% if active == 'disponibilidade' %}aria-current="page" class="active"{% endif %}>Disponibilidade</a>
+      <a href="/workspace/{{ workspace.slug }}/escala" {% if active == 'escala' %}aria-current="page" class="active"{% endif %}>Escala</a>
+      <a href="/workspace/{{ workspace.slug }}/projetos" {% if active == 'projetos' %}aria-current="page" class="active"{% endif %}>Projetos</a>
+      <a href="/workspace/{{ workspace.slug }}/upload" {% if active == 'upload' %}aria-current="page" class="active"{% endif %}>Meu comprovante</a>
+    </nav>
+  </aside>
+  <main class="content">
+    {% block content %}{% endblock %}
+  </main>
+</div>
+<nav class="bottombar">
+  <a href="/workspace/{{ workspace.slug }}/home" {% if active == 'home' %}aria-current="page" class="active"{% endif %}>Início</a>
+  <a href="/workspace/{{ workspace.slug }}" {% if active == 'disponibilidade' %}aria-current="page" class="active"{% endif %}>Disp.</a>
+  <a href="/workspace/{{ workspace.slug }}/escala" {% if active == 'escala' %}aria-current="page" class="active"{% endif %}>Escala</a>
+  <a href="/workspace/{{ workspace.slug }}/projetos" {% if active == 'projetos' %}aria-current="page" class="active"{% endif %}>Proj.</a>
+  <a href="/workspace/{{ workspace.slug }}/upload" {% if active == 'upload' %}aria-current="page" class="active"{% endif %}>PDF</a>
+</nav>
+<script src="/static/common.js"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

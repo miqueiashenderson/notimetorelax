@@ -1,0 +1,2869 @@
+"""Camada de dados da suíte de projetos.
+
+Concentra consultas e regras que não dependem de HTTP. As rotas em ``main.py``
+apenas validam permissões/dados de entrada e chamam estas funções.
+"""
+
+import json
+import re
+from datetime import date, datetime, timedelta, timezone
+from urllib.parse import urlparse
+
+from sqlalchemy import Integer, case, func, or_
+from sqlalchemy.orm import Session
+
+from database import CORES, Member, ScheduleEntry, Team, TeamMember, User, get_engine
+from markdown_util import plain_summary, render_markdown
+from models_projects import (
+    ActivityEvent,
+    AutomationRule,
+    ChecklistItem,
+    Comment,
+    Label,
+    Notification,
+    Project,
+    ProjectColumn,
+    SavedFilter,
+    Space,
+    SpaceMember,
+    Sprint,
+    Task,
+    TaskDependency,
+    TaskLabel,
+    TaskLink,
+    Watcher,
+)
+
+
+PRIORITIES = ("baixa", "media", "alta", "urgente")
+SPRINT_STATUSES = ("planned", "active", "closed")
+AUTOMATION_TRIGGERS = ("task.created",)
+AUTOMATION_ACTIONS = ("set_priority", "add_label")
+DEFAULT_COLUMNS = (
+    ("A fazer", False),
+    ("Em andamento", False),
+    ("Revisão", False),
+    ("Concluído", True),
+)
+POSITION_STEP = 1024
+MAX_TITLE = 180
+MAX_DESCRIPTION = 20000
+MAX_COMMENT = 10000
+MAX_URL = 2048
+
+
+def _agora() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _texto(valor, limite: int = MAX_TITLE) -> str:
+    if valor is None:
+        return ""
+    texto = str(valor).strip()
+    texto = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", texto)
+    return texto[:limite]
+
+
+def _texto_longo(valor, limite: int = MAX_DESCRIPTION) -> str:
+    if valor is None:
+        return ""
+    texto = str(valor).replace("\r\n", "\n").replace("\r", "\n").strip()
+    texto = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", texto)
+    return texto[:limite]
+
+
+def _data(valor):
+    """Valida uma data YYYY-MM-DD. Retorna None para vazio e False para inválida."""
+    if valor in (None, ""):
+        return None
+    try:
+        return date.fromisoformat(str(valor)).isoformat()
+    except ValueError:
+        return False
+
+
+def _numero(valor):
+    if valor in (None, ""):
+        return None
+    try:
+        numero = float(valor)
+    except (TypeError, ValueError):
+        return False
+    import math
+    if not math.isfinite(numero):
+        return False
+    return numero if numero >= 0 else False
+
+
+def url_segura(valor: str) -> bool:
+    if not isinstance(valor, str) or len(valor) > MAX_URL:
+        return False
+    if re.search(r"[\s\x00-\x1f]", valor):
+        return False
+    try:
+        partes = urlparse(valor)
+    except ValueError:
+        return False
+    return partes.scheme in {"http", "https"} and bool(partes.netloc)
+
+
+def _cor_por_indice(indice: int) -> str:
+    return CORES[indice % len(CORES)]
+
+
+def _registrar_atividade(
+    sess,
+    workspace_id: int,
+    project_id,
+    actor_user_id,
+    entity_type: str,
+    entity_id,
+    action: str,
+    payload=None,
+):
+    sess.add(
+        ActivityEvent(
+            workspace_id=workspace_id,
+            project_id=project_id,
+            actor_user_id=actor_user_id,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            action=action,
+            payload=json.dumps(payload or {}, ensure_ascii=False),
+        )
+    )
+
+
+def _notificar(sess, workspace_id: int, user_id, tipo: str, payload):
+    if user_id:
+        sess.add(
+            Notification(
+                workspace_id=workspace_id,
+                user_id=user_id,
+                type=tipo,
+                payload=json.dumps(payload or {}, ensure_ascii=False),
+            )
+        )
+
+
+def _membros_do_time(sess, team_id: int):
+    return (
+        sess.query(Member.user_id)
+        .join(TeamMember, TeamMember.member_id == Member.id)
+        .filter(TeamMember.team_id == team_id, Member.user_id.isnot(None))
+        .all()
+    )
+
+
+def delete_workspace_data(workspace_id: int, sess=None):
+    """Remove todos os dados do módulo de projetos de um workspace.
+
+    Usado por ``database.delete_workspace``. Funciona mesmo em bancos SQLite
+    antigos, nos quais as cascatas podem não estar ativas.
+    """
+    if sess is None:
+        with Session(get_engine()) as propria:
+            delete_workspace_data(workspace_id, sess=propria)
+            propria.commit()
+        return
+
+    projeto_ids = [
+        row[0]
+        for row in sess.query(Project.id).filter_by(workspace_id=workspace_id).all()
+    ]
+    tarefa_ids = []
+    if projeto_ids:
+        tarefa_ids = [
+            row[0]
+            for row in sess.query(Task.id)
+            .filter(Task.project_id.in_(projeto_ids))
+            .all()
+        ]
+    if tarefa_ids:
+        for modelo in (Comment, TaskLink, ChecklistItem, TaskLabel, Watcher):
+            sess.query(modelo).filter(modelo.task_id.in_(tarefa_ids)).delete(
+                synchronize_session=False
+            )
+        sess.query(TaskDependency).filter(
+            or_(
+                TaskDependency.task_id.in_(tarefa_ids),
+                TaskDependency.depends_on_task_id.in_(tarefa_ids),
+            )
+        ).delete(synchronize_session=False)
+        sess.query(ScheduleEntry).filter(
+            ScheduleEntry.task_id.in_(tarefa_ids)
+        ).update({ScheduleEntry.task_id: None}, synchronize_session=False)
+        sess.query(Task).filter(Task.id.in_(tarefa_ids)).delete(
+            synchronize_session=False
+        )
+    if projeto_ids:
+        sess.query(ActivityEvent).filter(
+            ActivityEvent.project_id.in_(projeto_ids)
+        ).delete(synchronize_session=False)
+        sess.query(AutomationRule).filter(
+            AutomationRule.project_id.in_(projeto_ids)
+        ).delete(synchronize_session=False)
+        sess.query(Sprint).filter(Sprint.project_id.in_(projeto_ids)).delete(
+            synchronize_session=False
+        )
+        sess.query(ProjectColumn).filter(
+            ProjectColumn.project_id.in_(projeto_ids)
+        ).delete(synchronize_session=False)
+        sess.query(Project).filter(Project.id.in_(projeto_ids)).delete(
+            synchronize_session=False
+        )
+    sess.query(Notification).filter_by(workspace_id=workspace_id).delete(
+        synchronize_session=False
+    )
+    sess.query(ActivityEvent).filter_by(workspace_id=workspace_id).delete(
+        synchronize_session=False
+    )
+    sess.query(SavedFilter).filter_by(workspace_id=workspace_id).delete(
+        synchronize_session=False
+    )
+    sess.query(SpaceMember).filter(
+        SpaceMember.space_id.in_(
+            sess.query(Space.id).filter_by(workspace_id=workspace_id)
+        )
+    ).delete(synchronize_session=False)
+    sess.query(Space).filter_by(workspace_id=workspace_id).delete(
+        synchronize_session=False
+    )
+    sess.query(Label).filter_by(workspace_id=workspace_id).delete(
+        synchronize_session=False
+    )
+
+
+def remove_member_references(member_id: int, sess=None):
+    """Limpa vínculos de um integrante removido (setores, watchers, tarefas)."""
+    if sess is None:
+        with Session(get_engine()) as propria:
+            remove_member_references(member_id, sess=propria)
+            propria.commit()
+        return
+    sess.query(SpaceMember).filter_by(member_id=member_id).delete(
+        synchronize_session=False
+    )
+    sess.query(Task).filter_by(assignee_member_id=member_id).update(
+        {Task.assignee_member_id: None}, synchronize_session=False
+    )
+
+
+# ─── Espaços (Setores) ────────────────────────────────────────────────────────
+
+
+def list_spaces(workspace_id: int, incluir_arquivados: bool = False):
+    with Session(get_engine()) as sess:
+        query = sess.query(Space).filter_by(workspace_id=workspace_id)
+        if not incluir_arquivados:
+            query = query.filter(Space.archived_at.is_(None))
+        espacos = query.order_by(func.lower(Space.name)).all()
+
+        linhas = (
+            sess.query(
+                Project.space_id,
+                func.count(Project.id),
+            )
+            .filter(
+                Project.workspace_id == workspace_id,
+                Project.archived_at.is_(None),
+                Project.space_id.isnot(None),
+            )
+            .group_by(Project.space_id)
+            .all()
+        )
+        total_por_espaco = {linha[0]: int(linha[1] or 0) for linha in linhas}
+
+        space_ids = [s.id for s in espacos]
+        membros_por_espaco: dict[int, list] = {}
+        if space_ids:
+            sm_rows = (
+                sess.query(SpaceMember, Member)
+                .join(Member, Member.id == SpaceMember.member_id)
+                .filter(SpaceMember.space_id.in_(space_ids))
+                .order_by(SpaceMember.is_lead.desc(), func.lower(Member.name))
+                .all()
+            )
+            for sm, m in sm_rows:
+                membros_por_espaco.setdefault(sm.space_id, []).append({
+                    "id": m.id,
+                    "name": m.name,
+                    "color": m.color,
+                    "is_lead": bool(sm.is_lead),
+                })
+
+        saida = []
+        for espaco in espacos:
+            dados = espaco.to_dict()
+            dados["project_count"] = total_por_espaco.get(espaco.id, 0)
+            dados["members"] = membros_por_espaco.get(espaco.id, [])
+            dados["members_count"] = len(dados["members"])
+            saida.append(dados)
+        return saida
+
+
+def get_space(space_id: int, workspace_id: int):
+    if not isinstance(space_id, int):
+        return None
+    with Session(get_engine()) as sess:
+        espaco = (
+            sess.query(Space)
+            .filter_by(id=space_id, workspace_id=workspace_id)
+            .first()
+        )
+        if not espaco:
+            return None
+        dados = espaco.to_dict()
+        dados["project_count"] = (
+            sess.query(Project)
+            .filter_by(space_id=espaco.id, workspace_id=workspace_id, archived_at=None)
+            .count()
+        )
+        dados["members"] = list_space_members(space_id, workspace_id)
+        dados["members_count"] = len(dados["members"])
+        return dados
+
+
+def create_space(
+    workspace_id: int,
+    name: str,
+    description: str = "",
+    color: str | None = None,
+    icon: str = "folder",
+    team_id: int | None = None,
+    actor_user_id=None,
+):
+    nome = _texto(name, 80)
+    if not nome:
+        return None
+    with Session(get_engine()) as sess:
+        total = sess.query(Space).filter_by(workspace_id=workspace_id).count()
+        espaco = Space(
+            workspace_id=workspace_id,
+            name=nome,
+            description=_texto_longo(description, 1000),
+            color=color or _cor_por_indice(total),
+            icon=_texto(icon, 20) or "folder",
+            team_id=team_id if isinstance(team_id, int) else None,
+        )
+        sess.add(espaco)
+        sess.flush()
+        # Se associou equipe, adiciona membros da equipe ao setor automaticamente
+        if espaco.team_id:
+            team_members = sess.query(TeamMember).filter_by(team_id=espaco.team_id).all()
+            for tm in team_members:
+                sess.add(SpaceMember(space_id=espaco.id, member_id=tm.member_id, is_lead=bool(tm.is_leader)))
+        _registrar_atividade(
+            sess, workspace_id, None, actor_user_id, "space", espaco.id,
+            "space.created", {"name": espaco.name},
+        )
+        sess.commit()
+        sess.refresh(espaco)
+        dados = espaco.to_dict()
+        dados["project_count"] = 0
+        dados["members"] = list_space_members(espaco.id, workspace_id)
+        dados["members_count"] = len(dados["members"])
+        return dados
+
+
+def update_space(space_id: int, workspace_id: int, data: dict, actor_user_id=None):
+    if not isinstance(space_id, int):
+        return None
+    with Session(get_engine()) as sess:
+        espaco = (
+            sess.query(Space)
+            .filter_by(id=space_id, workspace_id=workspace_id)
+            .first()
+        )
+        if not espaco:
+            return None
+        alterados = {}
+        if "name" in data:
+            nome = _texto(data.get("name"), 80)
+            if nome:
+                espaco.name = nome
+                alterados["name"] = nome
+        if "description" in data:
+            espaco.description = _texto_longo(data.get("description"), 1000)
+            alterados["description"] = espaco.description
+        if "color" in data and data.get("color"):
+            espaco.color = str(data["color"])[:20]
+            alterados["color"] = espaco.color
+        if "icon" in data and data.get("icon"):
+            espaco.icon = _texto(data["icon"], 20)
+            alterados["icon"] = espaco.icon
+        if "team_id" in data:
+            t_id = data.get("team_id")
+            espaco.team_id = int(t_id) if t_id else None
+            alterados["team_id"] = espaco.team_id
+        if "archived" in data:
+            arquivado = bool(data["archived"])
+            espaco.archived_at = _agora() if arquivado else None
+            alterados["archived"] = arquivado
+        espaco.updated_at = _agora()
+        _registrar_atividade(
+            sess, workspace_id, None, actor_user_id, "space", espaco.id,
+            "space.updated", alterados,
+        )
+        sess.commit()
+        sess.refresh(espaco)
+        dados = espaco.to_dict()
+        dados["project_count"] = (
+            sess.query(Project)
+            .filter_by(space_id=espaco.id, workspace_id=workspace_id, archived_at=None)
+            .count()
+        )
+        dados["members"] = list_space_members(space_id, workspace_id)
+        dados["members_count"] = len(dados["members"])
+        return dados
+
+
+def delete_space(space_id: int, workspace_id: int, actor_user_id=None) -> bool:
+    if not isinstance(space_id, int):
+        return False
+    with Session(get_engine()) as sess:
+        espaco = (
+            sess.query(Space)
+            .filter_by(id=space_id, workspace_id=workspace_id)
+            .first()
+        )
+        if not espaco:
+            return False
+        # Desassocia os projetos deste espaço para não perdê-los.
+        sess.query(Project).filter_by(space_id=space_id, workspace_id=workspace_id).update(
+            {"space_id": None}
+        )
+        sess.query(SpaceMember).filter_by(space_id=space_id).delete(
+            synchronize_session=False
+        )
+        _registrar_atividade(
+            sess, workspace_id, None, actor_user_id, "space", space_id,
+            "space.deleted", {"name": espaco.name},
+        )
+        sess.delete(espaco)
+        sess.commit()
+        return True
+
+
+def is_space_lead(space_id: int, user_id: int, workspace_id: int) -> bool:
+    """Verifica se o usuário é gerente (is_lead) do setor informado."""
+    if not user_id or not space_id:
+        return False
+    with Session(get_engine()) as sess:
+        row = (
+            sess.query(SpaceMember.id)
+            .join(Member, SpaceMember.member_id == Member.id)
+            .filter(
+                SpaceMember.space_id == space_id,
+                SpaceMember.is_lead.is_(True),
+                Member.user_id == user_id,
+                Member.workspace_id == workspace_id,
+            )
+            .first()
+        )
+        return row is not None
+
+
+def list_space_members(space_id: int, workspace_id: int):
+    if not isinstance(space_id, int):
+        return []
+    with Session(get_engine()) as sess:
+        espaco = sess.query(Space).filter_by(id=space_id, workspace_id=workspace_id).first()
+        if not espaco:
+            return []
+        rows = (
+            sess.query(SpaceMember, Member)
+            .join(Member, Member.id == SpaceMember.member_id)
+            .filter(SpaceMember.space_id == space_id)
+            .order_by(SpaceMember.is_lead.desc(), func.lower(Member.name))
+            .all()
+        )
+        saida = []
+        for sm, m in rows:
+            saida.append({
+                "id": sm.id,
+                "space_id": sm.space_id,
+                "member_id": m.id,
+                "name": m.name,
+                "course": m.course,
+                "color": m.color,
+                "is_lead": bool(sm.is_lead),
+                "created_at": sm.created_at,
+            })
+        return saida
+
+
+def add_space_member(
+    space_id: int,
+    workspace_id: int,
+    member_id: int,
+    is_lead: bool = False,
+    actor_user_id=None,
+):
+    if not isinstance(space_id, int) or not isinstance(member_id, int):
+        return None, "ID inválido."
+    with Session(get_engine()) as sess:
+        espaco = sess.query(Space).filter_by(id=space_id, workspace_id=workspace_id).first()
+        if not espaco:
+            return None, "Setor não encontrado."
+        membro = sess.query(Member).filter_by(id=member_id, workspace_id=workspace_id).first()
+        if not membro:
+            return None, "Membro não encontrado neste workspace."
+        existente = sess.query(SpaceMember).filter_by(space_id=space_id, member_id=member_id).first()
+        if existente:
+            existente.is_lead = bool(is_lead)
+            sess.commit()
+            sess.refresh(existente)
+            return {
+                "id": existente.id,
+                "space_id": space_id,
+                "member_id": membro.id,
+                "name": membro.name,
+                "color": membro.color,
+                "is_lead": bool(existente.is_lead),
+            }, None
+        sm = SpaceMember(space_id=space_id, member_id=member_id, is_lead=bool(is_lead))
+        sess.add(sm)
+        _registrar_atividade(
+            sess, workspace_id, None, actor_user_id, "space", space_id,
+            "space.member_added", {"member_id": member_id, "name": membro.name, "is_lead": bool(is_lead)},
+        )
+        sess.commit()
+        sess.refresh(sm)
+        return {
+            "id": sm.id,
+            "space_id": space_id,
+            "member_id": membro.id,
+            "name": membro.name,
+            "color": membro.color,
+            "is_lead": bool(sm.is_lead),
+        }, None
+
+
+def get_space_member_emails(space_id: int, workspace_id: int) -> list[str]:
+    """
+    Retorna lista de google_email dos membros do setor que possuem conta vinculada (User).
+    Usado para notificações por e-mail.
+    """
+    if not isinstance(space_id, int):
+        return []
+    from database import User  # import local para evitar ciclo
+    with Session(get_engine()) as sess:
+        rows = (
+            sess.query(User.google_email)
+            .join(Member, Member.user_id == User.id)
+            .join(SpaceMember, SpaceMember.member_id == Member.id)
+            .filter(
+                SpaceMember.space_id == space_id,
+                Member.workspace_id == workspace_id,
+                User.google_email.isnot(None),
+            )
+            .all()
+        )
+        return [r.google_email for r in rows if r.google_email]
+
+
+def remove_space_member(space_id: int, workspace_id: int, member_id: int, actor_user_id=None) -> bool:
+    if not isinstance(space_id, int) or not isinstance(member_id, int):
+        return False
+    with Session(get_engine()) as sess:
+        espaco = sess.query(Space).filter_by(id=space_id, workspace_id=workspace_id).first()
+        if not espaco:
+            return False
+        sm = sess.query(SpaceMember).filter_by(space_id=space_id, member_id=member_id).first()
+        if not sm:
+            return False
+        membro = sess.query(Member).filter_by(id=member_id).first()
+        nome = membro.name if membro else f"Membro {member_id}"
+        sess.delete(sm)
+        _registrar_atividade(
+            sess, workspace_id, None, actor_user_id, "space", space_id,
+            "space.member_removed", {"member_id": member_id, "name": nome},
+        )
+        sess.commit()
+        return True
+
+
+def get_space_board(space_id: int, workspace_id: int, filtros=None):
+    with Session(get_engine()) as sess:
+        espaco = sess.query(Space).filter_by(id=space_id, workspace_id=workspace_id).first()
+        if not espaco:
+            return None
+        projetos = (
+            sess.query(Project)
+            .filter_by(space_id=space_id, workspace_id=workspace_id, archived_at=None)
+            .all()
+        )
+        proj_ids = [p.id for p in projetos]
+        proj_map = {p.id: p for p in projetos}
+        membros, times, labels = _contexto(sess, workspace_id)
+        space_members = list_space_members(space_id, workspace_id)
+
+        colunas_unificadas = [
+            {"id": "c_todo", "name": "A fazer", "is_done": False, "tasks": []},
+            {"id": "c_doing", "name": "Em andamento", "is_done": False, "tasks": []},
+            {"id": "c_review", "name": "Revisão", "is_done": False, "tasks": []},
+            {"id": "c_done", "name": "Concluído", "is_done": True, "tasks": []},
+        ]
+        col_dest_map = {
+            "a fazer": colunas_unificadas[0],
+            "em andamento": colunas_unificadas[1],
+            "revisão": colunas_unificadas[2],
+            "revisao": colunas_unificadas[2],
+            "concluído": colunas_unificadas[3],
+            "concluido": colunas_unificadas[3],
+        }
+
+        if proj_ids:
+            colunas_db = (
+                sess.query(ProjectColumn)
+                .filter(ProjectColumn.project_id.in_(proj_ids))
+                .all()
+            )
+            col_map = {c.id: c for c in colunas_db}
+            query = sess.query(Task).filter(
+                Task.project_id.in_(proj_ids),
+                Task.column_id.isnot(None),
+                Task.archived_at.is_(None),
+            )
+            query = _aplicar_filtros(sess, query, workspace_id, filtros)
+            tarefas = query.order_by(Task.position, Task.id).all()
+            tarefas_dict = tarefas_payload(sess, tarefas, membros, times, labels)
+            for t_dict in tarefas_dict:
+                p = proj_map.get(t_dict.get("project_id"))
+                if p:
+                    t_dict["project_name"] = p.name
+                    t_dict["project_color"] = p.color
+                c = col_map.get(t_dict.get("column_id"))
+                c_name = c.name.lower().strip() if c else "a fazer"
+                dest = col_dest_map.get(c_name)
+                if not dest:
+                    dest = colunas_unificadas[3] if (c and c.is_done) else colunas_unificadas[0]
+                dest["tasks"].append(t_dict)
+
+        return {
+            "space": espaco.to_dict(),
+            "projects": [p.to_dict() for p in projetos],
+            "space_members": space_members,
+            "columns": colunas_unificadas,
+            "labels": list(labels.values()),
+            "members": list(membros.values()),
+            "teams": list(times.values()),
+        }
+
+
+def get_space_backlog(space_id: int, workspace_id: int, filtros=None):
+    with Session(get_engine()) as sess:
+        espaco = sess.query(Space).filter_by(id=space_id, workspace_id=workspace_id).first()
+        if not espaco:
+            return []
+        projetos = (
+            sess.query(Project)
+            .filter_by(space_id=space_id, workspace_id=workspace_id, archived_at=None)
+            .all()
+        )
+        proj_ids = [p.id for p in projetos]
+        if not proj_ids:
+            return []
+        proj_map = {p.id: p for p in projetos}
+        membros, times, labels = _contexto(sess, workspace_id)
+        query = sess.query(Task).filter(
+            Task.project_id.in_(proj_ids),
+            Task.column_id.is_(None),
+            Task.archived_at.is_(None),
+        )
+        query = _aplicar_filtros(sess, query, workspace_id, filtros)
+        tarefas = query.order_by(Task.position, Task.id).all()
+        tarefas_dict = tarefas_payload(sess, tarefas, membros, times, labels)
+        for t_dict in tarefas_dict:
+            p = proj_map.get(t_dict.get("project_id"))
+            if p:
+                t_dict["project_name"] = p.name
+                t_dict["project_color"] = p.color
+        return tarefas_dict
+
+
+
+# ─── Projetos ───────────────────────────────────────────────────────────────
+
+
+def _projeto_do_workspace(sess, project_id, workspace_id):
+    if not isinstance(project_id, int):
+        return None
+    return (
+        sess.query(Project)
+        .filter_by(id=project_id, workspace_id=workspace_id)
+        .first()
+    )
+
+
+def get_project(project_id: int, workspace_id: int):
+    with Session(get_engine()) as sess:
+        projeto = _projeto_do_workspace(sess, project_id, workspace_id)
+        return projeto.to_dict() if projeto else None
+
+
+def list_projects(workspace_id: int, space_id: int | None = None, incluir_arquivados: bool = False):
+    with Session(get_engine()) as sess:
+        query = sess.query(Project).filter_by(workspace_id=workspace_id)
+        if space_id is not None:
+            query = query.filter(Project.space_id == space_id)
+        if not incluir_arquivados:
+            query = query.filter(Project.archived_at.is_(None))
+        projetos = query.order_by(func.lower(Project.name)).all()
+
+        # Contagens em uma única consulta (evita N+1).
+        linhas = (
+            sess.query(
+                Task.project_id,
+                func.count(Task.id),
+                func.sum(case((Task.completed_at.isnot(None), 1), else_=0)),
+            )
+            .filter(Task.project_id.in_([p.id for p in projetos]))
+            .group_by(Task.project_id)
+            .all()
+        ) if projetos else []
+        total_por_projeto = {linha[0]: int(linha[1] or 0) for linha in linhas}
+        done_por_projeto = {linha[0]: int(linha[2] or 0) for linha in linhas}
+
+        saida = []
+        for projeto in projetos:
+            dados = projeto.to_dict()
+            dados["task_count"] = total_por_projeto.get(projeto.id, 0)
+            dados["done_count"] = done_por_projeto.get(projeto.id, 0)
+            dados["open_count"] = dados["task_count"] - dados["done_count"]
+            saida.append(dados)
+        return saida
+
+
+def create_project(
+    workspace_id: int,
+    name: str,
+    description: str = "",
+    space_id: int | None = None,
+    actor_user_id=None,
+):
+    nome = _texto(name, 120)
+    if not nome:
+        return None
+    with Session(get_engine()) as sess:
+        total = sess.query(Project).filter_by(workspace_id=workspace_id).count()
+        valid_space_id = None
+        if space_id:
+            sp = sess.query(Space).filter_by(id=space_id, workspace_id=workspace_id).first()
+            if sp:
+                valid_space_id = sp.id
+        projeto = Project(
+            workspace_id=workspace_id,
+            space_id=valid_space_id,
+            name=nome,
+            description=_texto_longo(description, 5000),
+            color=_cor_por_indice(total),
+        )
+        sess.add(projeto)
+        sess.flush()
+        for indice, (nome_coluna, is_done) in enumerate(DEFAULT_COLUMNS):
+            sess.add(
+                ProjectColumn(
+                    project_id=projeto.id,
+                    name=nome_coluna,
+                    position=(indice + 1) * POSITION_STEP,
+                    is_done=is_done,
+                )
+            )
+        _registrar_atividade(
+            sess, workspace_id, projeto.id, actor_user_id, "project", projeto.id,
+            "project.created", {"name": projeto.name},
+        )
+        sess.commit()
+        sess.refresh(projeto)
+        dados = projeto.to_dict()
+        dados["columns"] = [
+            c.to_dict()
+            for c in sess.query(ProjectColumn)
+            .filter_by(project_id=projeto.id)
+            .order_by(ProjectColumn.position)
+            .all()
+        ]
+        return dados
+
+
+def update_project(project_id: int, workspace_id: int, data: dict, actor_user_id=None):
+    with Session(get_engine()) as sess:
+        projeto = _projeto_do_workspace(sess, project_id, workspace_id)
+        if not projeto:
+            return None
+        alterados = {}
+        if "name" in data:
+            nome = _texto(data.get("name"), 120)
+            if nome:
+                projeto.name = nome
+                alterados["name"] = nome
+        if "space_id" in data:
+            novo_space = data.get("space_id")
+            if novo_space is None:
+                projeto.space_id = None
+                alterados["space_id"] = None
+            else:
+                sp = sess.query(Space).filter_by(id=novo_space, workspace_id=workspace_id).first()
+                if sp:
+                    projeto.space_id = sp.id
+                    alterados["space_id"] = sp.id
+        if "description" in data:
+            projeto.description = _texto_longo(data.get("description"), 5000)
+            alterados["description"] = "atualizada"
+        if "color" in data and isinstance(data.get("color"), str) and re.match(
+            r"^#[0-9a-fA-F]{6}$", data["color"]
+        ):
+            projeto.color = data["color"]
+            alterados["color"] = projeto.color
+        if "archived" in data:
+            projeto.archived_at = _agora() if data.get("archived") else None
+            alterados["archived"] = bool(data.get("archived"))
+        projeto.updated_at = _agora()
+        _registrar_atividade(
+            sess, workspace_id, projeto.id, actor_user_id, "project", projeto.id,
+            "project.updated", alterados,
+        )
+        sess.commit()
+        sess.refresh(projeto)
+        return projeto.to_dict()
+
+
+
+def delete_project(project_id: int, workspace_id: int, actor_user_id=None):
+    with Session(get_engine()) as sess:
+        projeto = _projeto_do_workspace(sess, project_id, workspace_id)
+        if not projeto:
+            return False
+        tarefas = [t.id for t in sess.query(Task.id).filter_by(project_id=project_id).all()]
+        if tarefas:
+            for modelo in (Comment, TaskLink, ChecklistItem, TaskLabel, Watcher):
+                sess.query(modelo).filter(modelo.task_id.in_(tarefas)).delete(
+                    synchronize_session=False
+                )
+            sess.query(TaskDependency).filter(
+                or_(
+                    TaskDependency.task_id.in_(tarefas),
+                    TaskDependency.depends_on_task_id.in_(tarefas),
+                )
+            ).delete(synchronize_session=False)
+            sess.query(ScheduleEntry).filter(ScheduleEntry.task_id.in_(tarefas)).update(
+                {ScheduleEntry.task_id: None}, synchronize_session=False
+            )
+            sess.query(Task).filter(Task.id.in_(tarefas)).delete(synchronize_session=False)
+        sess.query(ActivityEvent).filter_by(project_id=project_id).delete(
+            synchronize_session=False
+        )
+        sess.query(AutomationRule).filter_by(project_id=project_id).delete(
+            synchronize_session=False
+        )
+        sess.query(Sprint).filter_by(project_id=project_id).delete(synchronize_session=False)
+        sess.query(ProjectColumn).filter_by(project_id=project_id).delete(
+            synchronize_session=False
+        )
+        sess.delete(projeto)
+        sess.commit()
+        return True
+
+
+# ─── Colunas ────────────────────────────────────────────────────────────────
+
+
+def list_columns(project_id: int):
+    with Session(get_engine()) as sess:
+        return [
+            c.to_dict()
+            for c in sess.query(ProjectColumn)
+            .filter_by(project_id=project_id)
+            .order_by(ProjectColumn.position, ProjectColumn.id)
+            .all()
+        ]
+
+
+def create_column(
+    project_id: int, workspace_id: int, name: str, wip_limit=None, is_done=False,
+    actor_user_id=None,
+):
+    with Session(get_engine()) as sess:
+        projeto = _projeto_do_workspace(sess, project_id, workspace_id)
+        if not projeto:
+            return None
+        nome = _texto(name, 60)
+        if not nome:
+            return None
+        ultima = (
+            sess.query(func.max(ProjectColumn.position))
+            .filter_by(project_id=project_id)
+            .scalar()
+        ) or 0
+        coluna = ProjectColumn(
+            project_id=project_id,
+            name=nome,
+            position=ultima + POSITION_STEP,
+            wip_limit=int(wip_limit) if isinstance(wip_limit, int) and wip_limit > 0 else None,
+            is_done=bool(is_done),
+        )
+        sess.add(coluna)
+        sess.flush()
+        _registrar_atividade(
+            sess, workspace_id, project_id, actor_user_id, "column", coluna.id,
+            "column.created", {"name": nome},
+        )
+        sess.commit()
+        sess.refresh(coluna)
+        return coluna.to_dict()
+
+
+def update_column(column_id: int, project_id: int, workspace_id: int, data: dict, actor_user_id=None):
+    with Session(get_engine()) as sess:
+        projeto = _projeto_do_workspace(sess, project_id, workspace_id)
+        if not projeto:
+            return None
+        coluna = sess.query(ProjectColumn).filter_by(id=column_id, project_id=project_id).first()
+        if not coluna:
+            return None
+        if "name" in data:
+            nome = _texto(data.get("name"), 60)
+            if nome:
+                coluna.name = nome
+        if "wip_limit" in data:
+            valor = data.get("wip_limit")
+            coluna.wip_limit = int(valor) if isinstance(valor, int) and valor > 0 else None
+        if "is_done" in data:
+            coluna.is_done = bool(data.get("is_done"))
+            if coluna.is_done:
+                agora = _agora()
+                sess.query(Task).filter(
+                    Task.column_id == coluna.id, Task.completed_at.is_(None)
+                ).update({Task.completed_at: agora}, synchronize_session=False)
+            else:
+                sess.query(Task).filter(Task.column_id == coluna.id).update(
+                    {Task.completed_at: None}, synchronize_session=False
+                )
+        coluna.updated_at = _agora()
+        _registrar_atividade(
+            sess, workspace_id, project_id, actor_user_id, "column", coluna.id,
+            "column.updated", {"name": coluna.name},
+        )
+        sess.commit()
+        sess.refresh(coluna)
+        return coluna.to_dict()
+
+
+def delete_column(column_id: int, project_id: int, workspace_id: int, actor_user_id=None):
+    with Session(get_engine()) as sess:
+        projeto = _projeto_do_workspace(sess, project_id, workspace_id)
+        if not projeto:
+            return False
+        coluna = sess.query(ProjectColumn).filter_by(id=column_id, project_id=project_id).first()
+        if not coluna:
+            return False
+        # Tarefas da coluna voltam ao backlog; nenhuma tarefa é apagada.
+        sess.query(Task).filter(Task.column_id == column_id).update(
+            {Task.column_id: None, Task.completed_at: None}, synchronize_session=False
+        )
+        _registrar_atividade(
+            sess, workspace_id, project_id, actor_user_id, "column", column_id,
+            "column.deleted", {"name": coluna.name},
+        )
+        sess.delete(coluna)
+        sess.commit()
+        return True
+
+
+# ─── Labels ─────────────────────────────────────────────────────────────────
+
+
+def list_labels(workspace_id: int):
+    with Session(get_engine()) as sess:
+        return [
+            label.to_dict()
+            for label in sess.query(Label)
+            .filter_by(workspace_id=workspace_id)
+            .order_by(func.lower(Label.name))
+            .all()
+        ]
+
+
+def create_label(workspace_id: int, name: str, color: str | None = None, actor_user_id=None):
+    nome = _texto(name, 40)
+    if not nome:
+        return None
+    with Session(get_engine()) as sess:
+        existente = (
+            sess.query(Label).filter_by(workspace_id=workspace_id, name=nome).first()
+        )
+        if existente:
+            return None
+        total = sess.query(Label).filter_by(workspace_id=workspace_id).count()
+        label = Label(
+            workspace_id=workspace_id,
+            name=nome,
+            color=color if (isinstance(color, str) and re.match(r"^#[0-9a-fA-F]{6}$", color)) else _cor_por_indice(total + 2),
+        )
+        sess.add(label)
+        sess.commit()
+        sess.refresh(label)
+        return label.to_dict()
+
+
+def update_label(label_id: int, workspace_id: int, data: dict, actor_user_id=None):
+    with Session(get_engine()) as sess:
+        label = sess.query(Label).filter_by(id=label_id, workspace_id=workspace_id).first()
+        if not label:
+            return None
+        if "name" in data:
+            nome = _texto(data.get("name"), 40)
+            if nome:
+                label.name = nome
+        if "color" in data and isinstance(data.get("color"), str) and re.match(
+            r"^#[0-9a-fA-F]{6}$", data["color"]
+        ):
+            label.color = data["color"]
+        sess.commit()
+        sess.refresh(label)
+        return label.to_dict()
+
+
+def delete_label(label_id: int, workspace_id: int):
+    with Session(get_engine()) as sess:
+        label = sess.query(Label).filter_by(id=label_id, workspace_id=workspace_id).first()
+        if not label:
+            return False
+        sess.query(TaskLabel).filter_by(label_id=label_id).delete(synchronize_session=False)
+        sess.delete(label)
+        sess.commit()
+        return True
+
+
+# ─── Sprints ────────────────────────────────────────────────────────────────
+
+
+def list_sprints(project_id: int, workspace_id: int):
+    with Session(get_engine()) as sess:
+        projeto = _projeto_do_workspace(sess, project_id, workspace_id)
+        if not projeto:
+            return []
+        sprints = (
+            sess.query(Sprint)
+            .filter_by(project_id=project_id)
+            .order_by(Sprint.created_at.desc())
+            .all()
+        )
+        contagens = {
+            linha[0]: (int(linha[1] or 0), int(linha[2] or 0))
+            for linha in sess.query(
+                Task.sprint_id,
+                func.count(Task.id),
+                func.sum(case((Task.completed_at.isnot(None), 1), else_=0)),
+            )
+            .filter(Task.project_id == project_id, Task.sprint_id.isnot(None))
+            .group_by(Task.sprint_id)
+            .all()
+        }
+        saida = []
+        for sprint in sprints:
+            dados = sprint.to_dict()
+            total, concluidas = contagens.get(sprint.id, (0, 0))
+            dados["task_count"] = total
+            dados["done_count"] = concluidas
+            saida.append(dados)
+        return saida
+
+
+def create_sprint(
+    project_id: int, workspace_id: int, name: str, goal: str = "",
+    starts_on=None, ends_on=None, actor_user_id=None,
+):
+    nome = _texto(name, 100)
+    if not nome:
+        return None
+    inicio = _data(starts_on)
+    fim = _data(ends_on)
+    if inicio is False or fim is False:
+        return None
+    if inicio and fim and fim < inicio:
+        return None
+    with Session(get_engine()) as sess:
+        if not _projeto_do_workspace(sess, project_id, workspace_id):
+            return None
+        sprint = Sprint(
+            project_id=project_id,
+            name=nome,
+            goal=_texto_longo(goal, 2000),
+            starts_on=inicio,
+            ends_on=fim,
+        )
+        sess.add(sprint)
+        sess.flush()
+        _registrar_atividade(
+            sess, workspace_id, project_id, actor_user_id, "sprint", sprint.id,
+            "sprint.created", {"name": nome},
+        )
+        sess.commit()
+        sess.refresh(sprint)
+        return sprint.to_dict()
+
+
+def update_sprint(sprint_id: int, project_id: int, workspace_id: int, data: dict, actor_user_id=None):
+    with Session(get_engine()) as sess:
+        if not _projeto_do_workspace(sess, project_id, workspace_id):
+            return None
+        sprint = sess.query(Sprint).filter_by(id=sprint_id, project_id=project_id).first()
+        if not sprint:
+            return None
+        if "name" in data:
+            nome = _texto(data.get("name"), 100)
+            if nome:
+                sprint.name = nome
+        if "goal" in data:
+            sprint.goal = _texto_longo(data.get("goal"), 2000)
+        if "starts_on" in data:
+            valor = _data(data.get("starts_on"))
+            if valor is False:
+                return None
+            sprint.starts_on = valor
+        if "ends_on" in data:
+            valor = _data(data.get("ends_on"))
+            if valor is False:
+                return None
+            sprint.ends_on = valor
+        if "status" in data and data.get("status") in SPRINT_STATUSES:
+            sprint.status = data["status"]
+        if sprint.starts_on and sprint.ends_on and sprint.ends_on < sprint.starts_on:
+            return None
+        sprint.updated_at = _agora()
+        _registrar_atividade(
+            sess, workspace_id, project_id, actor_user_id, "sprint", sprint.id,
+            "sprint.updated", {"name": sprint.name, "status": sprint.status},
+        )
+        sess.commit()
+        sess.refresh(sprint)
+        return sprint.to_dict()
+
+
+def start_sprint(sprint_id: int, project_id: int, workspace_id: int, actor_user_id=None):
+    with Session(get_engine()) as sess:
+        if not _projeto_do_workspace(sess, project_id, workspace_id):
+            return None
+        sprint = sess.query(Sprint).filter_by(id=sprint_id, project_id=project_id).first()
+        if not sprint or sprint.status == "closed":
+            return None
+        sprint.status = "active"
+        sprint.updated_at = _agora()
+        _registrar_atividade(
+            sess, workspace_id, project_id, actor_user_id, "sprint", sprint.id,
+            "sprint.started", {"name": sprint.name},
+        )
+        sess.commit()
+        sess.refresh(sprint)
+        return sprint.to_dict()
+
+
+def close_sprint(
+    sprint_id: int, project_id: int, workspace_id: int,
+    move_to_sprint_id=None, actor_user_id=None,
+):
+    with Session(get_engine()) as sess:
+        if not _projeto_do_workspace(sess, project_id, workspace_id):
+            return None
+        sprint = sess.query(Sprint).filter_by(id=sprint_id, project_id=project_id).first()
+        if not sprint or sprint.status == "closed":
+            return None
+        destino = None
+        if move_to_sprint_id is not None:
+            outro = sess.query(Sprint).filter_by(
+                id=move_to_sprint_id, project_id=project_id
+            ).first()
+            if outro:
+                destino = outro.id
+        pendentes = (
+            sess.query(Task)
+            .filter(Task.sprint_id == sprint_id, Task.completed_at.is_(None))
+            .all()
+        )
+        for tarefa in pendentes:
+            tarefa.sprint_id = destino
+            tarefa.updated_at = _agora()
+        sprint.status = "closed"
+        sprint.updated_at = _agora()
+        _registrar_atividade(
+            sess, workspace_id, project_id, actor_user_id, "sprint", sprint.id,
+            "sprint.closed",
+            {"name": sprint.name, "moved_tasks": len(pendentes), "moved_to": destino},
+        )
+        sess.commit()
+        sess.refresh(sprint)
+        dados = sprint.to_dict()
+        dados["moved_tasks"] = len(pendentes)
+        dados["moved_to"] = destino
+        return dados
+
+
+# ─── Tarefas: payloads ──────────────────────────────────────────────────────
+
+
+def _contexto(sess, workspace_id: int):
+    membros = {
+        m.id: {"id": m.id, "name": m.name, "color": m.color, "user_id": m.user_id}
+        for m in sess.query(Member).filter_by(workspace_id=workspace_id).all()
+    }
+    times = {
+        t.id: {"id": t.id, "name": t.name, "color": t.color}
+        for t in sess.query(Team).filter_by(workspace_id=workspace_id).all()
+    }
+    labels = {
+        lab.id: lab.to_dict()
+        for lab in sess.query(Label).filter_by(workspace_id=workspace_id).all()
+    }
+    return membros, times, labels
+
+
+def _registros_tarefas(sess, tarefas):
+    ids = [t.id for t in tarefas]
+    if not ids:
+        return {}, {}, {}, {}, {}
+    labels_por_tarefa: dict[int, list] = {}
+    for vinculo in (
+        sess.query(TaskLabel).filter(TaskLabel.task_id.in_(ids)).all()
+    ):
+        labels_por_tarefa.setdefault(vinculo.task_id, []).append(vinculo.label_id)
+    checklist = {
+        linha[0]: (int(linha[1] or 0), int(linha[2] or 0))
+        for linha in sess.query(
+            ChecklistItem.task_id,
+            func.count(ChecklistItem.id),
+            func.sum(func.cast(ChecklistItem.done, Integer)),
+        )
+        .filter(ChecklistItem.task_id.in_(ids))
+        .group_by(ChecklistItem.task_id)
+        .all()
+    }
+    comentarios = {
+        linha[0]: int(linha[1] or 0)
+        for linha in sess.query(Comment.task_id, func.count(Comment.id))
+        .filter(Comment.task_id.in_(ids))
+        .group_by(Comment.task_id)
+        .all()
+    }
+    links = {
+        linha[0]: int(linha[1] or 0)
+        for linha in sess.query(TaskLink.task_id, func.count(TaskLink.id))
+        .filter(TaskLink.task_id.in_(ids))
+        .group_by(TaskLink.task_id)
+        .all()
+    }
+    blocos = {
+        linha[0]: int(linha[1] or 0)
+        for linha in sess.query(ScheduleEntry.task_id, func.count(ScheduleEntry.id))
+        .filter(ScheduleEntry.task_id.in_(ids))
+        .group_by(ScheduleEntry.task_id)
+        .all()
+    }
+    return labels_por_tarefa, checklist, comentarios, links, blocos
+
+
+def tarefas_payload(sess, tarefas, membros, times, labels):
+    labels_por_tarefa, checklist, comentarios, links, blocos = _registros_tarefas(sess, tarefas)
+    saida = []
+    for tarefa in tarefas:
+        dados = tarefa.to_dict()
+        dados["labels"] = [
+            labels[lid] for lid in labels_por_tarefa.get(tarefa.id, []) if lid in labels
+        ]
+        dados["assignee"] = None
+        if tarefa.assignee_member_id and tarefa.assignee_member_id in membros:
+            dados["assignee"] = {"type": "member", **membros[tarefa.assignee_member_id]}
+        elif tarefa.assignee_team_id and tarefa.assignee_team_id in times:
+            dados["assignee"] = {"type": "team", **times[tarefa.assignee_team_id]}
+        total_check, done_check = checklist.get(tarefa.id, (0, 0))
+        dados["checklist_total"] = total_check
+        dados["checklist_done"] = done_check
+        dados["comment_count"] = comentarios.get(tarefa.id, 0)
+        dados["link_count"] = links.get(tarefa.id, 0)
+        dados["schedule_count"] = blocos.get(tarefa.id, 0)
+        dados["overdue"] = bool(
+            tarefa.due_date
+            and not tarefa.completed_at
+            and tarefa.due_date < date.today().isoformat()
+        )
+        saida.append(dados)
+    return saida
+
+
+def _validar_coluna(sess, project_id, column_id):
+    if column_id is None:
+        return None
+    if not isinstance(column_id, int):
+        return False
+    coluna = sess.query(ProjectColumn).filter_by(id=column_id, project_id=project_id).first()
+    return coluna if coluna else False
+
+
+def _validar_sprint(sess, project_id, sprint_id):
+    if sprint_id is None:
+        return None
+    if not isinstance(sprint_id, int):
+        return False
+    sprint = sess.query(Sprint).filter_by(id=sprint_id, project_id=project_id).first()
+    return sprint if sprint else False
+
+
+def _validar_responsavel(sess, workspace_id, member_id, team_id):
+    """Retorna (membro, time, erro). No máximo um dos dois é aceito."""
+    if member_id is not None and team_id is not None:
+        return None, None, "Escolha uma pessoa ou uma equipe, não as duas."
+    membro = time = None
+    if member_id is not None:
+        if not isinstance(member_id, int):
+            return None, None, "Responsável inválido."
+        membro = sess.query(Member).filter_by(id=member_id, workspace_id=workspace_id).first()
+        if not membro:
+            return None, None, "Responsável não encontrado."
+    if team_id is not None:
+        if not isinstance(team_id, int):
+            return None, None, "Equipe inválida."
+        time = sess.query(Team).filter_by(id=team_id, workspace_id=workspace_id).first()
+        if not time:
+            return None, None, "Equipe não encontrada."
+    return membro, time, None
+
+
+def _proxima_posicao(sess, project_id: int, column_id):
+    filtro = Task.column_id.is_(None) if column_id is None else Task.column_id == column_id
+    ultima = (
+        sess.query(func.max(Task.position))
+        .filter(Task.project_id == project_id)
+        .filter(filtro)
+        .scalar()
+    )
+    return (ultima or 0) + POSITION_STEP
+
+
+def _notificar_responsavel(sess, workspace_id, tarefa, titulo, tipo):
+    if tarefa.assignee_member_id:
+        membro = sess.query(Member).filter_by(id=tarefa.assignee_member_id).first()
+        if membro and membro.user_id:
+            _notificar(
+                sess, workspace_id, membro.user_id, tipo,
+                {"task_id": tarefa.id, "title": tarefa.title, "message": titulo},
+            )
+    elif tarefa.assignee_team_id:
+        for (user_id,) in _membros_do_time(sess, tarefa.assignee_team_id):
+            if user_id:
+                _notificar(
+                    sess, workspace_id, user_id, tipo,
+                    {"task_id": tarefa.id, "title": tarefa.title, "message": titulo},
+                )
+
+
+def _aplicar_automacoes(sess, workspace_id, tarefa):
+    """Motor mínimo: gatilho ``task.created`` com ações declarativas."""
+    regras = (
+        sess.query(AutomationRule)
+        .filter_by(project_id=tarefa.project_id, trigger="task.created", enabled=True)
+        .all()
+    )
+    for regra in regras:
+        try:
+            condicoes = json.loads(regra.conditions or "{}")
+            acoes = json.loads(regra.actions or "[]")
+        except (TypeError, ValueError):
+            continue
+        if condicoes.get("priority") and condicoes["priority"] != tarefa.priority:
+            continue
+        for acao in acoes if isinstance(acoes, list) else []:
+            tipo = acao.get("type")
+            if tipo == "set_priority" and acao.get("value") in PRIORITIES:
+                tarefa.priority = acao["value"]
+            elif tipo == "add_label" and isinstance(acao.get("label_id"), int):
+                existe = sess.query(TaskLabel).filter_by(
+                    task_id=tarefa.id, label_id=acao["label_id"]
+                ).first()
+                if not existe:
+                    sess.add(TaskLabel(task_id=tarefa.id, label_id=acao["label_id"]))
+        _registrar_atividade(
+            sess, workspace_id, tarefa.project_id, None, "task", tarefa.id,
+            "automation.applied", {"rule": regra.name},
+        )
+
+
+def create_task(project_id: int, workspace_id: int, data: dict, actor_user_id=None):
+    with Session(get_engine()) as sess:
+        projeto = _projeto_do_workspace(sess, project_id, workspace_id)
+        if not projeto:
+            return None, "Projeto não encontrado."
+        titulo = _texto(data.get("title"), MAX_TITLE)
+        if not titulo:
+            return None, "Título é obrigatório."
+
+        coluna = _validar_coluna(sess, project_id, data.get("column_id"))
+        if coluna is False:
+            return None, "Coluna inválida."
+        sprint = _validar_sprint(sess, project_id, data.get("sprint_id"))
+        if sprint is False:
+            return None, "Sprint inválida."
+        membro, time, erro = _validar_responsavel(
+            sess, workspace_id, data.get("assignee_member_id"), data.get("assignee_team_id")
+        )
+        if erro:
+            return None, erro
+
+        prioridade = data.get("priority", "media")
+        if prioridade not in PRIORITIES:
+            prioridade = "media"
+        vencimento = _data(data.get("due_date"))
+        inicio = _data(data.get("start_date"))
+        if vencimento is False or inicio is False:
+            return None, "Data inválida (use AAAA-MM-DD)."
+        estimativa = _numero(data.get("estimate"))
+        if estimativa is False:
+            return None, "Estimativa inválida."
+
+        tarefa = Task(
+            project_id=project_id,
+            column_id=coluna.id if coluna else None,
+            sprint_id=sprint.id if sprint else None,
+            title=titulo,
+            description=_texto_longo(data.get("description")),
+            priority=prioridade,
+            assignee_member_id=membro.id if membro else None,
+            assignee_team_id=time.id if time else None,
+            due_date=vencimento,
+            start_date=inicio,
+            estimate=estimativa,
+            position=_proxima_posicao(sess, project_id, coluna.id if coluna else None),
+            created_by_user_id=actor_user_id,
+            completed_at=_agora() if (coluna and coluna.is_done) else None,
+        )
+        sess.add(tarefa)
+        sess.flush()
+        _aplicar_automacoes(sess, workspace_id, tarefa)
+        _registrar_atividade(
+            sess, workspace_id, project_id, actor_user_id, "task", tarefa.id,
+            "task.created", {"title": tarefa.title},
+        )
+        _notificar_responsavel(sess, workspace_id, tarefa, f"Você recebeu a tarefa “{tarefa.title}”.", "assignment")
+        sess.commit()
+        sess.refresh(tarefa)
+        return _tarefa_por_id(sess, tarefa.id, workspace_id), None
+
+
+def _tarefa_por_id(sess, task_id: int, workspace_id: int):
+    tarefa = (
+        sess.query(Task)
+        .join(Project, Task.project_id == Project.id)
+        .filter(Task.id == task_id, Project.workspace_id == workspace_id)
+        .first()
+    )
+    if not tarefa:
+        return None
+    membros, times, labels = _contexto(sess, workspace_id)
+    return tarefas_payload(sess, [tarefa], membros, times, labels)[0]
+
+
+def get_task(task_id: int, workspace_id: int):
+    with Session(get_engine()) as sess:
+        return _tarefa_por_id(sess, task_id, workspace_id)
+
+
+def _usuario_nome(sess, user_id):
+    if not user_id:
+        return "Sistema"
+    usuario = sess.query(User).filter_by(id=user_id).first()
+    if usuario:
+        return usuario.google_name or usuario.google_email or f"Usuário {user_id}"
+    return f"Usuário {user_id}"
+
+
+def _comentario_payload(sess, comentario):
+    return {
+        "id": comentario.id,
+        "task_id": comentario.task_id,
+        "author": _usuario_nome(sess, comentario.author_user_id),
+        "author_user_id": comentario.author_user_id,
+        "body": comentario.body,
+        "body_html": render_markdown(comentario.body),
+        "created_at": comentario.created_at,
+    }
+
+
+def get_task_detail(task_id: int, workspace_id: int):
+    with Session(get_engine()) as sess:
+        tarefa = (
+            sess.query(Task)
+            .join(Project, Task.project_id == Project.id)
+            .filter(Task.id == task_id, Project.workspace_id == workspace_id)
+            .first()
+        )
+        if not tarefa:
+            return None
+        membros, times, labels = _contexto(sess, workspace_id)
+        dados = tarefas_payload(sess, [tarefa], membros, times, labels)[0]
+        dados["description_html"] = render_markdown(tarefa.description)
+
+        dados["checklist"] = [
+            item.to_dict()
+            for item in sess.query(ChecklistItem)
+            .filter_by(task_id=task_id)
+            .order_by(ChecklistItem.position, ChecklistItem.id)
+            .all()
+        ]
+        dados["links"] = [
+            link.to_dict()
+            for link in sess.query(TaskLink)
+            .filter_by(task_id=task_id)
+            .order_by(TaskLink.id)
+            .all()
+        ]
+        dados["comments"] = [
+            _comentario_payload(sess, c)
+            for c in sess.query(Comment)
+            .filter_by(task_id=task_id)
+            .order_by(Comment.created_at)
+            .all()
+        ]
+        bloqueada_por = (
+            sess.query(Task.id, Task.title)
+            .join(TaskDependency, TaskDependency.depends_on_task_id == Task.id)
+            .filter(TaskDependency.task_id == task_id)
+            .all()
+        )
+        bloqueia = (
+            sess.query(Task.id, Task.title)
+            .join(TaskDependency, TaskDependency.task_id == Task.id)
+            .filter(TaskDependency.depends_on_task_id == task_id)
+            .all()
+        )
+        dados["blocked_by"] = [{"id": r[0], "title": r[1]} for r in bloqueada_por]
+        dados["blocks"] = [{"id": r[0], "title": r[1]} for r in bloqueia]
+        dados["schedule_entries"] = []
+        for entrada in (
+            sess.query(ScheduleEntry)
+            .filter_by(task_id=task_id)
+            .order_by(ScheduleEntry.day, ScheduleEntry.slot)
+            .all()
+        ):
+            time = times.get(entrada.team_id)
+            dados["schedule_entries"].append({
+                "id": entrada.id,
+                "day": entrada.day,
+                "slot": entrada.slot,
+                "team_id": entrada.team_id,
+                "team_name": time["name"] if time else "?",
+                "status": entrada.status,
+                "text": entrada.task,
+            })
+        dados["activity"] = list_activity(
+            workspace_id, project_id=tarefa.project_id, limit=30, task_id=task_id,
+            _sess=sess,
+        )
+        return dados
+
+
+# ─── Tarefas: board, backlog e movimentação ─────────────────────────────────
+
+
+def _aplicar_filtros(sess, query, workspace_id, filtros):
+    if not filtros:
+        return query
+    if filtros.get("assignee_type") == "member" and isinstance(filtros.get("assignee_id"), int):
+        query = query.filter(Task.assignee_member_id == filtros["assignee_id"])
+    elif filtros.get("assignee_type") == "team" and isinstance(filtros.get("assignee_id"), int):
+        query = query.filter(Task.assignee_team_id == filtros["assignee_id"])
+    elif filtros.get("assignee_type") == "none":
+        query = query.filter(
+            Task.assignee_member_id.is_(None), Task.assignee_team_id.is_(None)
+        )
+    if isinstance(filtros.get("label_id"), int):
+        query = query.join(TaskLabel, TaskLabel.task_id == Task.id).filter(
+            TaskLabel.label_id == filtros["label_id"]
+        )
+    if filtros.get("sprint_id") == "none":
+        query = query.filter(Task.sprint_id.is_(None))
+    elif isinstance(filtros.get("sprint_id"), int):
+        query = query.filter(Task.sprint_id == filtros["sprint_id"])
+    if filtros.get("priority") in PRIORITIES:
+        query = query.filter(Task.priority == filtros["priority"])
+    busca = _texto(filtros.get("search"), 100)
+    if busca:
+        termo = f"%{busca}%"
+        query = query.filter(or_(Task.title.ilike(termo), Task.description.ilike(termo)))
+    return query
+
+
+def get_board(project_id: int, workspace_id: int, filtros=None):
+    with Session(get_engine()) as sess:
+        projeto = _projeto_do_workspace(sess, project_id, workspace_id)
+        if not projeto:
+            return None
+        membros, times, labels = _contexto(sess, workspace_id)
+        colunas = (
+            sess.query(ProjectColumn)
+            .filter_by(project_id=project_id)
+            .order_by(ProjectColumn.position, ProjectColumn.id)
+            .all()
+        )
+        query = sess.query(Task).filter(
+            Task.project_id == project_id,
+            Task.column_id.isnot(None),
+            Task.archived_at.is_(None),
+        )
+        query = _aplicar_filtros(sess, query, workspace_id, filtros)
+        tarefas = query.order_by(Task.position, Task.id).all()
+        por_coluna: dict[int, list] = {}
+        for tarefa in tarefas:
+            por_coluna.setdefault(tarefa.column_id, []).append(tarefa)
+        payloads = {
+            item["id"]: item
+            for item in tarefas_payload(sess, tarefas, membros, times, labels)
+        }
+        saida_colunas = []
+        for coluna in colunas:
+            dados = coluna.to_dict()
+            dados["tasks"] = [
+                payloads[tarefa.id]
+                for tarefa in por_coluna.get(coluna.id, [])
+                if tarefa.id in payloads
+            ]
+            saida_colunas.append(dados)
+        return {
+            "project": projeto.to_dict(),
+            "columns": saida_colunas,
+            "labels": list(labels.values()),
+            "sprints": list_sprints_sess(sess, project_id),
+            "members": list(membros.values()),
+            "teams": list(times.values()),
+        }
+
+
+def list_sprints_sess(sess, project_id):
+    sprints = (
+        sess.query(Sprint)
+        .filter_by(project_id=project_id)
+        .order_by(Sprint.created_at.desc())
+        .all()
+    )
+    contagens = {
+        linha[0]: (int(linha[1] or 0), int(linha[2] or 0))
+        for linha in sess.query(
+            Task.sprint_id,
+            func.count(Task.id),
+            func.sum(func.cast(Task.completed_at.isnot(None), Integer)),
+        )
+        .filter(Task.project_id == project_id, Task.sprint_id.isnot(None))
+        .group_by(Task.sprint_id)
+        .all()
+    }
+    saida = []
+    for sprint in sprints:
+        dados = sprint.to_dict()
+        total, concluidas = contagens.get(sprint.id, (0, 0))
+        dados["task_count"] = total
+        dados["done_count"] = concluidas
+        saida.append(dados)
+    return saida
+
+
+def get_backlog(project_id: int, workspace_id: int, filtros=None):
+    with Session(get_engine()) as sess:
+        projeto = _projeto_do_workspace(sess, project_id, workspace_id)
+        if not projeto:
+            return None
+        membros, times, labels = _contexto(sess, workspace_id)
+        query = sess.query(Task).filter(
+            Task.project_id == project_id,
+            Task.column_id.is_(None),
+            Task.archived_at.is_(None),
+        )
+        query = _aplicar_filtros(sess, query, workspace_id, filtros)
+        tarefas = query.order_by(Task.position, Task.id).all()
+        return {
+            "project": projeto.to_dict(),
+            "tasks": tarefas_payload(sess, tarefas, membros, times, labels),
+            "sprints": list_sprints_sess(sess, project_id),
+            "labels": list(labels.values()),
+            "members": list(membros.values()),
+            "teams": list(times.values()),
+        }
+
+
+def move_task(
+    task_id: int, workspace_id: int, data: dict, actor_user_id=None,
+):
+    """Move/reordena a tarefa no servidor.
+
+    Aceita ``column_id`` (None = backlog), ``sprint_id`` opcional e os vizinhos
+    ``before_id``/``after_id``. A posição é recalculada e toda a coluna de
+    destino é renumerada em múltiplos de 1024, o que evita lacunas esgotadas.
+    """
+    with Session(get_engine()) as sess:
+        tarefa = (
+            sess.query(Task)
+            .join(Project, Task.project_id == Project.id)
+            .filter(Task.id == task_id, Project.workspace_id == workspace_id)
+            .first()
+        )
+        if not tarefa:
+            return None, "Tarefa não encontrada."
+        if "version" in data and isinstance(data.get("version"), int):
+            if data["version"] != tarefa.version:
+                return None, "conflict"
+        projeto = sess.query(Project).filter_by(id=tarefa.project_id).first()
+
+        coluna_anterior = tarefa.column_id
+        sprint_anterior = tarefa.sprint_id
+
+        if "column_id" not in data:
+            return None, "Informe a coluna de destino (null para backlog)."
+        coluna = _validar_coluna(sess, tarefa.project_id, data.get("column_id"))
+        if coluna is False:
+            return None, "Coluna inválida."
+
+        if "sprint_id" in data:
+            sprint = _validar_sprint(sess, tarefa.project_id, data.get("sprint_id"))
+            if sprint is False:
+                return None, "Sprint inválida."
+            tarefa.sprint_id = sprint.id if sprint else None
+
+        destino = coluna.id if coluna else None
+        if "before_id" in data or "after_id" in data:
+            filtro = Task.column_id.is_(None) if destino is None else Task.column_id == destino
+            vizinhas = (
+                sess.query(Task)
+                .filter(Task.project_id == tarefa.project_id, Task.id != tarefa.id)
+                .filter(filtro)
+                .filter(Task.archived_at.is_(None))
+                .order_by(Task.position, Task.id)
+                .all()
+            )
+            ids = [t.id for t in vizinhas]
+            indice = len(vizinhas)
+            before_id = data.get("before_id")
+            after_id = data.get("after_id")
+            if isinstance(before_id, int) and before_id in ids:
+                indice = ids.index(before_id)
+            elif isinstance(after_id, int) and after_id in ids:
+                indice = ids.index(after_id) + 1
+            tarefa.column_id = destino
+            vizinhas.insert(indice, tarefa)
+        else:
+            tarefa.column_id = destino
+            filtro = Task.column_id.is_(None) if destino is None else Task.column_id == destino
+            vizinhas = (
+                sess.query(Task)
+                .filter(Task.project_id == tarefa.project_id, Task.id != tarefa.id)
+                .filter(filtro)
+                .filter(Task.archived_at.is_(None))
+                .order_by(Task.position, Task.id)
+                .all()
+            )
+            vizinhas.append(tarefa)
+
+        for indice, item in enumerate(vizinhas):
+            item.position = (indice + 1) * POSITION_STEP
+
+        if coluna is not None and coluna.is_done:
+            if tarefa.completed_at is None:
+                tarefa.completed_at = _agora()
+        else:
+            tarefa.completed_at = None
+
+        tarefa.version += 1
+        tarefa.updated_at = _agora()
+        _registrar_atividade(
+            sess, workspace_id, projeto.id, actor_user_id, "task", tarefa.id,
+            "task.moved",
+            {
+                "title": tarefa.title,
+                "from_column": coluna_anterior,
+                "to_column": destino,
+                "from_sprint": sprint_anterior,
+                "to_sprint": tarefa.sprint_id,
+            },
+        )
+        sess.commit()
+        sess.refresh(tarefa)
+        return _tarefa_por_id(sess, tarefa.id, workspace_id), None
+
+
+def update_task(task_id: int, workspace_id: int, data: dict, actor_user_id=None):
+    with Session(get_engine()) as sess:
+        tarefa = (
+            sess.query(Task)
+            .join(Project, Task.project_id == Project.id)
+            .filter(Task.id == task_id, Project.workspace_id == workspace_id)
+            .first()
+        )
+        if not tarefa:
+            return None, "Tarefa não encontrada."
+        if "version" in data and isinstance(data.get("version"), int):
+            if data["version"] != tarefa.version:
+                return None, "conflict"
+
+        alterados = {}
+        if "title" in data:
+            titulo = _texto(data.get("title"), MAX_TITLE)
+            if not titulo:
+                return None, "Título é obrigatório."
+            tarefa.title = titulo
+            alterados["title"] = titulo
+        if "description" in data:
+            tarefa.description = _texto_longo(data.get("description"))
+            alterados["description"] = "atualizada"
+        if "priority" in data and data.get("priority") in PRIORITIES:
+            tarefa.priority = data["priority"]
+            alterados["priority"] = tarefa.priority
+        if "due_date" in data:
+            vencimento = _data(data.get("due_date"))
+            if vencimento is False:
+                return None, "Data inválida (use AAAA-MM-DD)."
+            tarefa.due_date = vencimento
+            alterados["due_date"] = vencimento
+        if "start_date" in data:
+            inicio = _data(data.get("start_date"))
+            if inicio is False:
+                return None, "Data inválida (use AAAA-MM-DD)."
+            tarefa.start_date = inicio
+            alterados["start_date"] = inicio
+        if "estimate" in data:
+            estimativa = _numero(data.get("estimate"))
+            if estimativa is False:
+                return None, "Estimativa inválida."
+            tarefa.estimate = estimativa
+            alterados["estimate"] = estimativa
+
+        if "column_id" in data:
+            coluna = _validar_coluna(sess, tarefa.project_id, data.get("column_id"))
+            if coluna is False:
+                return None, "Coluna inválida."
+            novo_destino = coluna.id if coluna else None
+            if novo_destino != tarefa.column_id:
+                tarefa.column_id = novo_destino
+                tarefa.position = _proxima_posicao(sess, tarefa.project_id, novo_destino)
+                alterados["column_id"] = novo_destino
+                if coluna is not None and coluna.is_done:
+                    tarefa.completed_at = _agora()
+                else:
+                    tarefa.completed_at = None
+
+        if "sprint_id" in data:
+            sprint = _validar_sprint(sess, tarefa.project_id, data.get("sprint_id"))
+            if sprint is False:
+                return None, "Sprint inválida."
+            tarefa.sprint_id = sprint.id if sprint else None
+            alterados["sprint_id"] = tarefa.sprint_id
+
+        if "assignee_member_id" in data or "assignee_team_id" in data:
+            membro, time, erro = _validar_responsavel(
+                sess, workspace_id,
+                data.get("assignee_member_id") if "assignee_member_id" in data else None,
+                data.get("assignee_team_id") if "assignee_team_id" in data else None,
+            )
+            if erro:
+                return None, erro
+            tarefa.assignee_member_id = membro.id if membro else None
+            tarefa.assignee_team_id = time.id if time else None
+            alterados["assignee"] = membro.name if membro else (time.name if time else None)
+            _notificar_responsavel(
+                sess, workspace_id, tarefa,
+                f"A tarefa “{tarefa.title}” foi atribuída a você.", "assignment",
+            )
+
+        if "archived" in data:
+            tarefa.archived_at = _agora() if data.get("archived") else None
+            alterados["archived"] = bool(data.get("archived"))
+
+        tarefa.version += 1
+        tarefa.updated_at = _agora()
+        _registrar_atividade(
+            sess, workspace_id, tarefa.project_id, actor_user_id, "task", tarefa.id,
+            "task.updated", {"title": tarefa.title, "fields": alterados},
+        )
+        sess.commit()
+        sess.refresh(tarefa)
+        return _tarefa_por_id(sess, tarefa.id, workspace_id), None
+
+
+def delete_task(task_id: int, workspace_id: int, actor_user_id=None):
+    with Session(get_engine()) as sess:
+        tarefa = (
+            sess.query(Task)
+            .join(Project, Task.project_id == Project.id)
+            .filter(Task.id == task_id, Project.workspace_id == workspace_id)
+            .first()
+        )
+        if not tarefa:
+            return False
+        for modelo in (Comment, TaskLink, ChecklistItem, TaskLabel, Watcher):
+            sess.query(modelo).filter(modelo.task_id == task_id).delete(
+                synchronize_session=False
+            )
+        sess.query(TaskDependency).filter(
+            or_(
+                TaskDependency.task_id == task_id,
+                TaskDependency.depends_on_task_id == task_id,
+            )
+        ).delete(synchronize_session=False)
+        sess.query(ScheduleEntry).filter(ScheduleEntry.task_id == task_id).update(
+            {ScheduleEntry.task_id: None}, synchronize_session=False
+        )
+        _registrar_atividade(
+            sess, workspace_id, tarefa.project_id, actor_user_id, "task", task_id,
+            "task.deleted", {"title": tarefa.title},
+        )
+        sess.delete(tarefa)
+        sess.commit()
+        return True
+
+
+# ─── Comentários, links, checklist e labels da tarefa ───────────────────────
+
+
+def add_comment(task_id: int, workspace_id: int, body: str, actor_user_id=None):
+    texto = _texto_longo(body, MAX_COMMENT)
+    if not texto:
+        return None, "Comentário vazio."
+    with Session(get_engine()) as sess:
+        tarefa = (
+            sess.query(Task)
+            .join(Project, Task.project_id == Project.id)
+            .filter(Task.id == task_id, Project.workspace_id == workspace_id)
+            .first()
+        )
+        if not tarefa:
+            return None, "Tarefa não encontrada."
+        comentario = Comment(
+            task_id=task_id,
+            author_user_id=actor_user_id,
+            body=texto,
+        )
+        sess.add(comentario)
+        sess.flush()
+        if actor_user_id:
+            existe = sess.query(Watcher).filter_by(task_id=task_id, user_id=actor_user_id).first()
+            if not existe:
+                sess.add(Watcher(task_id=task_id, user_id=actor_user_id))
+        _registrar_atividade(
+            sess, workspace_id, tarefa.project_id, actor_user_id, "comment", comentario.id,
+            "comment.created",
+            {"task_id": task_id, "task_title": tarefa.title, "preview": plain_summary(texto, 90)},
+        )
+        destinatarios = set()
+        if tarefa.assignee_member_id:
+            membro = sess.query(Member).filter_by(id=tarefa.assignee_member_id).first()
+            if membro and membro.user_id:
+                destinatarios.add(membro.user_id)
+        elif tarefa.assignee_team_id:
+            for (uid,) in _membros_do_time(sess, tarefa.assignee_team_id):
+                if uid:
+                    destinatarios.add(uid)
+        for (uid,) in sess.query(Watcher.user_id).filter_by(task_id=task_id).all():
+            destinatarios.add(uid)
+        destinatarios.discard(actor_user_id)
+        for uid in destinatarios:
+            _notificar(
+                sess, workspace_id, uid, "comment",
+                {
+                    "task_id": task_id,
+                    "title": tarefa.title,
+                    "message": f"Novo comentário em “{tarefa.title}”.",
+                },
+            )
+        sess.commit()
+        sess.refresh(comentario)
+        return _comentario_payload(sess, comentario), None
+
+
+def delete_comment(comment_id: int, task_id: int, workspace_id: int, actor_user_id=None):
+    with Session(get_engine()) as sess:
+        comentario = (
+            sess.query(Comment)
+            .join(Task, Comment.task_id == Task.id)
+            .join(Project, Task.project_id == Project.id)
+            .filter(
+                Comment.id == comment_id,
+                Comment.task_id == task_id,
+                Project.workspace_id == workspace_id,
+            )
+            .first()
+        )
+        if not comentario:
+            return False
+        sess.delete(comentario)
+        sess.commit()
+        return True
+
+
+def add_task_link(
+    task_id: int, workspace_id: int, title: str, url: str, actor_user_id=None,
+):
+    if not url_segura(url):
+        return None, "Informe um link http:// ou https:// válido."
+    with Session(get_engine()) as sess:
+        tarefa = (
+            sess.query(Task)
+            .join(Project, Task.project_id == Project.id)
+            .filter(Task.id == task_id, Project.workspace_id == workspace_id)
+            .first()
+        )
+        if not tarefa:
+            return None, "Tarefa não encontrada."
+        link = TaskLink(
+            task_id=task_id,
+            title=_texto(title, 120) or url[:120],
+            url=url[:MAX_URL],
+            created_by_user_id=actor_user_id,
+        )
+        sess.add(link)
+        sess.flush()
+        _registrar_atividade(
+            sess, workspace_id, tarefa.project_id, actor_user_id, "task", task_id,
+            "link.added", {"title": link.title, "url": link.url},
+        )
+        sess.commit()
+        sess.refresh(link)
+        return link.to_dict(), None
+
+
+def delete_task_link(link_id: int, task_id: int, workspace_id: int):
+    with Session(get_engine()) as sess:
+        link = (
+            sess.query(TaskLink)
+            .join(Task, TaskLink.task_id == Task.id)
+            .join(Project, Task.project_id == Project.id)
+            .filter(
+                TaskLink.id == link_id,
+                TaskLink.task_id == task_id,
+                Project.workspace_id == workspace_id,
+            )
+            .first()
+        )
+        if not link:
+            return False
+        sess.delete(link)
+        sess.commit()
+        return True
+
+
+def add_checklist_item(task_id: int, workspace_id: int, text: str, actor_user_id=None):
+    texto = _texto(text, 200)
+    if not texto:
+        return None
+    with Session(get_engine()) as sess:
+        tarefa = (
+            sess.query(Task)
+            .join(Project, Task.project_id == Project.id)
+            .filter(Task.id == task_id, Project.workspace_id == workspace_id)
+            .first()
+        )
+        if not tarefa:
+            return None
+        ultimo = (
+            sess.query(func.max(ChecklistItem.position)).filter_by(task_id=task_id).scalar()
+        ) or 0
+        item = ChecklistItem(task_id=task_id, text=texto, position=ultimo + POSITION_STEP)
+        sess.add(item)
+        sess.commit()
+        sess.refresh(item)
+        return item.to_dict()
+
+
+def update_checklist_item(item_id: int, task_id: int, workspace_id: int, data: dict):
+    with Session(get_engine()) as sess:
+        item = (
+            sess.query(ChecklistItem)
+            .join(Task, ChecklistItem.task_id == Task.id)
+            .join(Project, Task.project_id == Project.id)
+            .filter(
+                ChecklistItem.id == item_id,
+                ChecklistItem.task_id == task_id,
+                Project.workspace_id == workspace_id,
+            )
+            .first()
+        )
+        if not item:
+            return None
+        if "text" in data:
+            texto = _texto(data.get("text"), 200)
+            if texto:
+                item.text = texto
+        if "done" in data:
+            item.done = bool(data.get("done"))
+        sess.commit()
+        sess.refresh(item)
+        return item.to_dict()
+
+
+def delete_checklist_item(item_id: int, task_id: int, workspace_id: int):
+    with Session(get_engine()) as sess:
+        item = (
+            sess.query(ChecklistItem)
+            .join(Task, ChecklistItem.task_id == Task.id)
+            .join(Project, Task.project_id == Project.id)
+            .filter(
+                ChecklistItem.id == item_id,
+                ChecklistItem.task_id == task_id,
+                Project.workspace_id == workspace_id,
+            )
+            .first()
+        )
+        if not item:
+            return False
+        sess.delete(item)
+        sess.commit()
+        return True
+
+
+def set_task_labels(task_id: int, workspace_id: int, label_ids, actor_user_id=None):
+    ids = []
+    for raw in label_ids if isinstance(label_ids, list) else []:
+        if isinstance(raw, int) and raw not in ids:
+            ids.append(raw)
+    with Session(get_engine()) as sess:
+        tarefa = (
+            sess.query(Task)
+            .join(Project, Task.project_id == Project.id)
+            .filter(Task.id == task_id, Project.workspace_id == workspace_id)
+            .first()
+        )
+        if not tarefa:
+            return None, "Tarefa não encontrada."
+        validos = {
+            row[0]
+            for row in sess.query(Label.id)
+            .filter(Label.workspace_id == workspace_id, Label.id.in_(ids))
+            .all()
+        }
+        sess.query(TaskLabel).filter_by(task_id=task_id).delete(synchronize_session=False)
+        for label_id in ids:
+            if label_id in validos:
+                sess.add(TaskLabel(task_id=task_id, label_id=label_id))
+        _registrar_atividade(
+            sess, workspace_id, tarefa.project_id, actor_user_id, "task", task_id,
+            "labels.updated", {"labels": sorted(validos)},
+        )
+        sess.commit()
+        membros, times, labels = _contexto(sess, workspace_id)
+        sess.refresh(tarefa)
+        return tarefas_payload(sess, [tarefa], membros, times, labels)[0], None
+
+
+# ─── Dependências ───────────────────────────────────────────────────────────
+
+
+def add_dependency(task_id: int, depends_on_task_id: int, workspace_id: int, actor_user_id=None):
+    with Session(get_engine()) as sess:
+        tarefa = (
+            sess.query(Task)
+            .join(Project, Task.project_id == Project.id)
+            .filter(Task.id == task_id, Project.workspace_id == workspace_id)
+            .first()
+        )
+        outra = (
+            sess.query(Task)
+            .join(Project, Task.project_id == Project.id)
+            .filter(Task.id == depends_on_task_id, Project.workspace_id == workspace_id)
+            .first()
+        )
+        if not tarefa or not outra:
+            return None, "Tarefa não encontrada."
+        if tarefa.id == outra.id:
+            return None, "Uma tarefa não pode depender de si mesma."
+        if tarefa.project_id != outra.project_id:
+            return None, "As tarefas precisam ser do mesmo projeto."
+        existente = sess.query(TaskDependency).filter_by(
+            task_id=task_id, depends_on_task_id=depends_on_task_id
+        ).first()
+        if existente:
+            return None, "Dependência já existe."
+        # Evita ciclo direto/indireto com uma busca em profundidade simples.
+        visitados = set()
+        pilha = [depends_on_task_id]
+        ciclo = False
+        while pilha and not ciclo:
+            atual = pilha.pop()
+            if atual == task_id:
+                ciclo = True
+            elif atual not in visitados:
+                visitados.add(atual)
+                for (proximo,) in sess.query(TaskDependency.depends_on_task_id).filter_by(
+                    task_id=atual
+                ).all():
+                    pilha.append(proximo)
+        if ciclo:
+            return None, "Essa dependência criaria um ciclo."
+        sess.add(TaskDependency(task_id=task_id, depends_on_task_id=depends_on_task_id))
+        _registrar_atividade(
+            sess, workspace_id, tarefa.project_id, actor_user_id, "task", task_id,
+            "dependency.added", {"depends_on": depends_on_task_id},
+        )
+        sess.commit()
+        return {"task_id": task_id, "depends_on_task_id": depends_on_task_id}, None
+
+
+def remove_dependency(task_id: int, depends_on_task_id: int, workspace_id: int):
+    with Session(get_engine()) as sess:
+        tarefa = (
+            sess.query(Task)
+            .join(Project, Task.project_id == Project.id)
+            .filter(Task.id == task_id, Project.workspace_id == workspace_id)
+            .first()
+        )
+        if not tarefa:
+            return False
+        n = sess.query(TaskDependency).filter_by(
+            task_id=task_id, depends_on_task_id=depends_on_task_id
+        ).delete()
+        sess.commit()
+        return bool(n)
+
+
+# ─── Escala ─────────────────────────────────────────────────────────────────
+
+
+def create_schedule_for_task(
+    task_id: int, workspace_id: int, team_id, day, slot, actor_user_id=None,
+):
+    """Cria um bloco na escala já vinculado à tarefa (usado pelo modal)."""
+    if not isinstance(team_id, int) or not isinstance(day, int) or not isinstance(slot, int):
+        return None, "Equipe, dia ou horário inválido."
+    if not (0 <= day <= 6 and 0 <= slot <= 13):
+        return None, "Dia ou horário inválido."
+    with Session(get_engine()) as sess:
+        tarefa = (
+            sess.query(Task)
+            .join(Project, Task.project_id == Project.id)
+            .filter(Task.id == task_id, Project.workspace_id == workspace_id)
+            .first()
+        )
+        if not tarefa:
+            return None, "Tarefa não encontrada."
+        time = sess.query(Team).filter_by(id=team_id, workspace_id=workspace_id).first()
+        if not time:
+            return None, "Equipe não encontrada."
+        duplicado = sess.query(ScheduleEntry).filter_by(
+            workspace_id=workspace_id, team_id=team_id, day=day, slot=slot
+        ).first()
+        if duplicado:
+            return None, "Esta equipe já tem um bloco nesse horário."
+        entrada = ScheduleEntry(
+            workspace_id=workspace_id,
+            team_id=team_id,
+            day=day,
+            slot=slot,
+            task=_texto(tarefa.title, 200),
+            task_id=tarefa.id,
+            created_by_user_id=actor_user_id,
+        )
+        sess.add(entrada)
+        sess.flush()
+        _registrar_atividade(
+            sess, workspace_id, tarefa.project_id, actor_user_id, "task", task_id,
+            "schedule.created", {"entry_id": entrada.id, "team": time.name, "day": day, "slot": slot},
+        )
+        sess.commit()
+        sess.refresh(entrada)
+        return {
+            "id": entrada.id,
+            "day": entrada.day,
+            "slot": entrada.slot,
+            "team_id": entrada.team_id,
+            "team_name": time.name,
+            "status": entrada.status,
+            "text": entrada.task,
+        }, None
+
+
+def link_schedule_entry(task_id: int, entry_id: int, workspace_id: int, actor_user_id=None):
+    with Session(get_engine()) as sess:
+        tarefa = (
+            sess.query(Task)
+            .join(Project, Task.project_id == Project.id)
+            .filter(Task.id == task_id, Project.workspace_id == workspace_id)
+            .first()
+        )
+        if not tarefa:
+            return None, "Tarefa não encontrada."
+        entrada = sess.query(ScheduleEntry).filter_by(id=entry_id, workspace_id=workspace_id).first()
+        if not entrada:
+            return None, "Bloco da escala não encontrado."
+        entrada.task_id = task_id
+        if not entrada.task:
+            entrada.task = tarefa.title
+        entrada.updated_at = _agora()
+        _registrar_atividade(
+            sess, workspace_id, tarefa.project_id, actor_user_id, "task", task_id,
+            "schedule.linked", {"entry_id": entry_id},
+        )
+        sess.commit()
+        return {"entry_id": entry_id, "task_id": task_id}, None
+
+
+def unlink_schedule_entry(task_id: int, entry_id: int, workspace_id: int):
+    with Session(get_engine()) as sess:
+        entrada = sess.query(ScheduleEntry).filter_by(
+            id=entry_id, workspace_id=workspace_id, task_id=task_id
+        ).first()
+        if not entrada:
+            return False
+        entrada.task_id = None
+        entrada.updated_at = _agora()
+        sess.commit()
+        return True
+
+
+# ─── Atividade e notificações ───────────────────────────────────────────────
+
+
+def list_activity(workspace_id: int, project_id=None, limit: int = 50, task_id=None, _sess=None):
+    def _query(sess):
+        query = sess.query(ActivityEvent).filter_by(workspace_id=workspace_id)
+        if project_id is not None:
+            query = query.filter_by(project_id=project_id)
+        if task_id is not None:
+            query = query.filter(
+                ActivityEvent.entity_type == "task", ActivityEvent.entity_id == task_id
+            )
+        eventos = query.order_by(ActivityEvent.created_at.desc(), ActivityEvent.id.desc()).limit(
+            max(1, min(int(limit or 50), 200))
+        ).all()
+        atores = {
+            row[0]: (row[1] or row[2] or f"Usuário {row[0]}")
+            for row in sess.query(User.id, User.google_name, User.google_email)
+            .filter(User.id.in_({e.actor_user_id for e in eventos if e.actor_user_id}))
+            .all()
+        }
+        saida = []
+        for evento in eventos:
+            try:
+                payload = json.loads(evento.payload or "{}")
+            except ValueError:
+                payload = {}
+            if evento.actor_user_id:
+                ator = atores.get(evento.actor_user_id, f"Usuário {evento.actor_user_id}")
+            else:
+                ator = "Sistema"
+            saida.append({
+                "id": evento.id,
+                "project_id": evento.project_id,
+                "actor": ator,
+                "entity_type": evento.entity_type,
+                "entity_id": evento.entity_id,
+                "action": evento.action,
+                "payload": payload,
+                "created_at": evento.created_at,
+            })
+        return saida
+
+    if _sess is not None:
+        return _query(_sess)
+    with Session(get_engine()) as sess:
+        return _query(sess)
+
+
+def list_notifications(workspace_id: int, user_id, limit: int = 30):
+    if not user_id:
+        return []
+    with Session(get_engine()) as sess:
+        linhas = (
+            sess.query(Notification)
+            .filter_by(workspace_id=workspace_id, user_id=user_id)
+            .order_by(Notification.created_at.desc(), Notification.id.desc())
+            .limit(max(1, min(int(limit or 30), 100)))
+            .all()
+        )
+        saida = []
+        for item in linhas:
+            try:
+                payload = json.loads(item.payload or "{}")
+            except ValueError:
+                payload = {}
+            saida.append({
+                "id": item.id,
+                "type": item.type,
+                "payload": payload,
+                "read": bool(item.read_at),
+                "created_at": item.created_at,
+            })
+        return saida
+
+
+def mark_notification_read(notification_id: int, workspace_id: int, user_id):
+    if not user_id:
+        return False
+    with Session(get_engine()) as sess:
+        item = sess.query(Notification).filter_by(
+            id=notification_id, workspace_id=workspace_id, user_id=user_id
+        ).first()
+        if not item:
+            return False
+        item.read_at = _agora()
+        sess.commit()
+        return True
+
+
+# ─── Métricas ───────────────────────────────────────────────────────────────
+
+
+def get_project_metrics(project_id: int, workspace_id: int, days: int = 14):
+    with Session(get_engine()) as sess:
+        projeto = _projeto_do_workspace(sess, project_id, workspace_id)
+        if not projeto:
+            return None
+        tarefas = sess.query(Task).filter_by(project_id=project_id).all()
+        hoje = date.today()
+        concluidas = [t for t in tarefas if t.completed_at]
+        abertas = [t for t in tarefas if not t.completed_at and not t.archived_at]
+        atrasadas = [
+            t for t in abertas
+            if t.due_date and t.due_date < hoje.isoformat()
+        ]
+
+        por_coluna = []
+        for coluna in (
+            sess.query(ProjectColumn)
+            .filter_by(project_id=project_id)
+            .order_by(ProjectColumn.position)
+            .all()
+        ):
+            por_coluna.append({
+                "id": coluna.id,
+                "name": coluna.name,
+                "count": sum(1 for t in tarefas if t.column_id == coluna.id),
+            })
+        sem_coluna = sum(1 for t in tarefas if t.column_id is None)
+        por_coluna.append({"id": None, "name": "Backlog", "count": sem_coluna})
+
+        por_prioridade = []
+        for prioridade in PRIORITIES:
+            por_prioridade.append({
+                "priority": prioridade,
+                "count": sum(1 for t in tarefas if t.priority == prioridade),
+            })
+
+        throughput = {}
+        for offset in range(days - 1, -1, -1):
+            dia = (hoje - timedelta(days=offset)).isoformat()
+            throughput[dia] = 0
+        for tarefa in concluidas:
+            dia = (tarefa.completed_at or "")[:10]
+            if dia in throughput:
+                throughput[dia] += 1
+
+        ciclo = []
+        for tarefa in concluidas:
+            try:
+                inicio = datetime.fromisoformat(tarefa.created_at)
+                fim = datetime.fromisoformat(tarefa.completed_at)
+                ciclo.append((fim - inicio).total_seconds() / 86400)
+            except (TypeError, ValueError):
+                continue
+
+        sprint_ativo = (
+            sess.query(Sprint)
+            .filter_by(project_id=project_id, status="active")
+            .order_by(Sprint.created_at.desc())
+            .first()
+        )
+        burndown = []
+        if sprint_ativo:
+            tarefas_sprint = [t for t in tarefas if t.sprint_id == sprint_ativo.id]
+            total = len(tarefas_sprint)
+            inicio = sprint_ativo.starts_on or hoje.isoformat()
+            fim = sprint_ativo.ends_on or hoje.isoformat()
+            try:
+                data_inicio = date.fromisoformat(inicio)
+                data_fim = date.fromisoformat(fim)
+            except ValueError:
+                data_inicio = data_fim = hoje
+            if data_fim < data_inicio:
+                data_fim = data_inicio
+            cursor = data_inicio
+            while cursor <= data_fim and len(burndown) < 90:
+                feitas = sum(
+                    1 for t in tarefas_sprint
+                    if t.completed_at and t.completed_at[:10] <= cursor.isoformat()
+                )
+                burndown.append({"date": cursor.isoformat(), "remaining": total - feitas})
+                cursor += timedelta(days=1)
+
+        velocity = []
+        for sprint in (
+            sess.query(Sprint)
+            .filter_by(project_id=project_id, status="closed")
+            .order_by(Sprint.created_at)
+            .all()
+        ):
+            velocity.append({
+                "id": sprint.id,
+                "name": sprint.name,
+                "done": sum(1 for t in tarefas if t.sprint_id == sprint.id and t.completed_at),
+            })
+
+        carga = {}
+        for tarefa in abertas:
+            chave = None
+            if tarefa.assignee_member_id:
+                chave = ("member", tarefa.assignee_member_id)
+            elif tarefa.assignee_team_id:
+                chave = ("team", tarefa.assignee_team_id)
+            if chave:
+                dados = carga.setdefault(chave, {"count": 0, "estimate": 0.0})
+                dados["count"] += 1
+                dados["estimate"] += float(tarefa.estimate or 0)
+        membros, times, _ = _contexto(sess, workspace_id)
+        carga_lista = []
+        for (tipo, ident), dados in carga.items():
+            nome = None
+            cor = None
+            if tipo == "member" and ident in membros:
+                nome, cor = membros[ident]["name"], membros[ident]["color"]
+            elif tipo == "team" and ident in times:
+                nome, cor = times[ident]["name"], times[ident]["color"]
+            carga_lista.append({
+                "type": tipo, "id": ident, "name": nome or "?",
+                "color": cor, "count": dados["count"], "estimate": round(dados["estimate"], 1),
+            })
+        carga_lista.sort(key=lambda item: (-item["estimate"], -item["count"]))
+
+        return {
+            "totals": {
+                "total": len(tarefas),
+                "done": len(concluidas),
+                "open": len(abertas),
+                "overdue": len(atrasadas),
+            },
+            "by_column": por_coluna,
+            "by_priority": por_prioridade,
+            "throughput": [{"date": d, "completed": n} for d, n in throughput.items()],
+            "burndown": burndown,
+            "active_sprint": sprint_ativo.to_dict() if sprint_ativo else None,
+            "velocity": velocity,
+            "cycle_time_days": round(sum(ciclo) / len(ciclo), 1) if ciclo else None,
+            "workload": carga_lista,
+        }
+
+
+def get_workspace_dashboard_metrics(workspace_id: int):
+    """Calcula métricas consolidadas de projetos, pessoas, equipes e ranking de produtividade."""
+    with Session(get_engine()) as sess:
+        projetos = sess.query(Project).filter_by(workspace_id=workspace_id).all()
+        projeto_ids = [p.id for p in projetos if not p.archived_at]
+        if not projeto_ids:
+            tarefas = []
+        else:
+            tarefas = (
+                sess.query(Task)
+                .filter(Task.project_id.in_(projeto_ids), Task.archived_at.is_(None))
+                .all()
+            )
+
+        hoje = date.today().isoformat()
+        total_tasks = len(tarefas)
+        concluidas = [t for t in tarefas if t.completed_at]
+        abertas = [t for t in tarefas if not t.completed_at]
+        atrasadas = [t for t in abertas if t.due_date and t.due_date < hoje]
+        com_prazo = [t for t in tarefas if t.due_date]
+
+        total_estimate = sum(float(t.estimate or 0) for t in tarefas)
+        done_estimate = sum(float(t.estimate or 0) for t in concluidas)
+
+        # Contexto de membros e equipes do workspace
+        membros_map, times_map, _ = _contexto(sess, workspace_id)
+
+        # ─── Estatísticas e Ranking por Pessoa ─────────────────────────────
+        # Inicializa todos os membros do workspace para garantir presença no ranking
+        member_stats = {}
+        for m_id, m_info in membros_map.items():
+            member_stats[m_id] = {
+                "id": m_id,
+                "name": m_info["name"],
+                "color": m_info["color"],
+                "total": 0,
+                "done": 0,
+                "open": 0,
+                "overdue": 0,
+                "on_time": 0,
+                "estimate_done": 0.0,
+                "points": 0,
+            }
+
+        # ─── Estatísticas por Equipe ───────────────────────────────────────
+        team_stats = {}
+        for t_id, t_info in times_map.items():
+            team_stats[t_id] = {
+                "id": t_id,
+                "name": t_info["name"],
+                "color": t_info["color"],
+                "total": 0,
+                "done": 0,
+                "open": 0,
+                "overdue": 0,
+                "estimate_done": 0.0,
+                "points": 0,
+            }
+
+        # Processamento das tarefas
+        for t in tarefas:
+            m_id = t.assignee_member_id
+            t_id = t.assignee_team_id
+            est = float(t.estimate or 0)
+            is_done = bool(t.completed_at)
+            is_overdue = not is_done and bool(t.due_date and t.due_date < hoje)
+            done_on_time = is_done and (not t.due_date or (t.completed_at[:10] <= t.due_date))
+
+            # Por membro
+            if m_id and m_id in member_stats:
+                st = member_stats[m_id]
+                st["total"] += 1
+                if is_done:
+                    st["done"] += 1
+                    st["estimate_done"] += est
+                    if done_on_time:
+                        st["on_time"] += 1
+                        st["points"] += 70 + int(est * 10)  # 50 base + 20 bônus pontualidade + 10/pt
+                    else:
+                        st["points"] += 40 + int(est * 10)  # entregue com atraso
+                else:
+                    st["open"] += 1
+                    if is_overdue:
+                        st["overdue"] += 1
+                        st["points"] = max(0, st["points"] - 15)
+
+            # Por equipe
+            if t_id and t_id in team_stats:
+                st = team_stats[t_id]
+                st["total"] += 1
+                if is_done:
+                    st["done"] += 1
+                    st["estimate_done"] += est
+                    st["points"] += 50 + int(est * 10)
+                else:
+                    st["open"] += 1
+                    if is_overdue:
+                        st["overdue"] += 1
+                        st["points"] = max(0, st["points"] - 10)
+
+        # Monta lista de ranking de membros
+        ranking = list(member_stats.values())
+        for r in ranking:
+            r["estimate_done"] = round(r["estimate_done"], 1)
+            r["rate"] = round((r["done"] / r["total"] * 100), 1) if r["total"] > 0 else 0.0
+            r["on_time_rate"] = round((r["on_time"] / r["done"] * 100), 1) if r["done"] > 0 else 100.0
+
+        ranking.sort(key=lambda x: (-x["points"], -x["done"], -x["estimate_done"], x["name"].lower()))
+        for idx, item in enumerate(ranking):
+            item["rank"] = idx + 1
+
+        # Monta lista de equipes
+        teams_list = list(team_stats.values())
+        for tm in teams_list:
+            tm["estimate_done"] = round(tm["estimate_done"], 1)
+            tm["rate"] = round((tm["done"] / tm["total"] * 100), 1) if tm["total"] > 0 else 0.0
+        teams_list.sort(key=lambda x: (-x["done"], -x["total"], x["name"].lower()))
+
+        # Projetos resumo
+        projects_summary = []
+        for p in projetos:
+            if p.archived_at:
+                continue
+            p_tasks = [t for t in tarefas if t.project_id == p.id]
+            p_done = sum(1 for t in p_tasks if t.completed_at)
+            p_total = len(p_tasks)
+            projects_summary.append({
+                "id": p.id,
+                "name": p.name,
+                "color": p.color,
+                "total": p_total,
+                "done": p_done,
+                "open": p_total - p_done,
+                "rate": round((p_done / p_total * 100), 1) if p_total > 0 else 0.0,
+            })
+        projects_summary.sort(key=lambda x: (-x["total"], x["name"].lower()))
+
+        completion_rate = round((len(concluidas) / total_tasks * 100), 1) if total_tasks > 0 else 0.0
+
+        return {
+            "totals": {
+                "total_projects": len(projeto_ids),
+                "total_tasks": total_tasks,
+                "done": len(concluidas),
+                "open": len(abertas),
+                "overdue": len(atrasadas),
+                "completion_rate": completion_rate,
+                "total_estimate": round(total_estimate, 1),
+                "done_estimate": round(done_estimate, 1),
+            },
+            "ranking": ranking,
+            "teams": teams_list,
+            "projects": projects_summary,
+        }
+
+
+# ─── Automações e filtros salvos ────────────────────────────────────────────
+
+
+def list_automation_rules(project_id: int, workspace_id: int):
+    with Session(get_engine()) as sess:
+        if not _projeto_do_workspace(sess, project_id, workspace_id):
+            return []
+        return [
+            regra.to_dict()
+            for regra in sess.query(AutomationRule)
+            .filter_by(project_id=project_id)
+            .order_by(AutomationRule.id)
+            .all()
+        ]
+
+
+def validate_automation_payload(workspace_id: int, data: dict, partial: bool = False):
+    """Valida gatilho, condições e ações de uma automação.
+
+    Retorna uma mensagem de erro ou None. ``partial=True`` valida apenas os
+    campos presentes (usado no PATCH).
+    """
+    erro = None
+    if not isinstance(data, dict):
+        erro = "Dados da automação inválidos."
+    else:
+        if "trigger" in data or not partial:
+            gatilho = _texto(data.get("trigger"), 60) or "task.created"
+            if gatilho not in AUTOMATION_TRIGGERS:
+                erro = "Gatilho de automação não suportado."
+        if erro is None and ("conditions" in data or not partial):
+            condicoes = data.get("conditions") or {}
+            if not isinstance(condicoes, dict):
+                erro = "conditions deve ser um objeto."
+            elif condicoes.get("priority") not in (None, *PRIORITIES):
+                erro = "Prioridade da condição inválida."
+        if erro is None and ("actions" in data or not partial):
+            acoes = data.get("actions") or []
+            if not isinstance(acoes, list):
+                erro = "actions deve ser uma lista."
+            else:
+                with Session(get_engine()) as sess:
+                    for acao in acoes:
+                        if erro is not None:
+                            continue
+                        if not isinstance(acao, dict):
+                            erro = "Ação de automação inválida."
+                        elif acao.get("type") not in AUTOMATION_ACTIONS:
+                            erro = "Tipo de ação de automação não suportado."
+                        elif acao.get("type") == "set_priority":
+                            if acao.get("value") not in PRIORITIES:
+                                erro = "Prioridade da ação inválida."
+                        elif acao.get("type") == "add_label":
+                            label_id = acao.get("label_id")
+                            if not isinstance(label_id, int):
+                                erro = "label_id inválido."
+                            else:
+                                existe = sess.query(Label.id).filter_by(
+                                    id=label_id, workspace_id=workspace_id
+                                ).first()
+                                if not existe:
+                                    erro = "Label não pertence a este workspace."
+    return erro
+
+
+def create_automation_rule(project_id: int, workspace_id: int, data: dict):
+    nome = _texto(data.get("name"), 100)
+    if not nome:
+        return None
+    if validate_automation_payload(workspace_id, data):
+        return None
+    with Session(get_engine()) as sess:
+        if not _projeto_do_workspace(sess, project_id, workspace_id):
+            return None
+        regra = AutomationRule(
+            project_id=project_id,
+            name=nome,
+            trigger=_texto(data.get("trigger"), 60) or "task.created",
+            conditions=json.dumps(data.get("conditions") or {}, ensure_ascii=False),
+            actions=json.dumps(data.get("actions") or [], ensure_ascii=False),
+            enabled=bool(data.get("enabled", True)),
+        )
+        sess.add(regra)
+        sess.commit()
+        sess.refresh(regra)
+        return regra.to_dict()
+
+
+def update_automation_rule(rule_id: int, project_id: int, workspace_id: int, data: dict):
+    if validate_automation_payload(workspace_id, data, partial=True):
+        return None
+    with Session(get_engine()) as sess:
+        if not _projeto_do_workspace(sess, project_id, workspace_id):
+            return None
+        regra = sess.query(AutomationRule).filter_by(id=rule_id, project_id=project_id).first()
+        if not regra:
+            return None
+        if "name" in data:
+            nome = _texto(data.get("name"), 100)
+            if nome:
+                regra.name = nome
+        if "trigger" in data:
+            regra.trigger = _texto(data.get("trigger"), 60) or regra.trigger
+        if "conditions" in data:
+            regra.conditions = json.dumps(data.get("conditions") or {}, ensure_ascii=False)
+        if "actions" in data:
+            regra.actions = json.dumps(data.get("actions") or [], ensure_ascii=False)
+        if "enabled" in data:
+            regra.enabled = bool(data.get("enabled"))
+        sess.commit()
+        sess.refresh(regra)
+        return regra.to_dict()
+
+
+def delete_automation_rule(rule_id: int, project_id: int, workspace_id: int):
+    with Session(get_engine()) as sess:
+        if not _projeto_do_workspace(sess, project_id, workspace_id):
+            return False
+        n = sess.query(AutomationRule).filter_by(id=rule_id, project_id=project_id).delete()
+        sess.commit()
+        return bool(n)
+
+
+def list_saved_filters(workspace_id: int, user_id):
+    if not user_id:
+        return []
+    with Session(get_engine()) as sess:
+        filtros = sess.query(SavedFilter).filter_by(
+            workspace_id=workspace_id, user_id=user_id
+        ).order_by(SavedFilter.name).all()
+        saida = []
+        for filtro in filtros:
+            try:
+                query = json.loads(filtro.query or "{}")
+            except ValueError:
+                query = {}
+            saida.append({
+                "id": filtro.id, "name": filtro.name, "query": query,
+            })
+        return saida
+
+
+def save_filter(workspace_id: int, user_id, name: str, query: dict):
+    if not user_id:
+        return None
+    nome = _texto(name, 80)
+    if not nome:
+        return None
+    with Session(get_engine()) as sess:
+        existente = sess.query(SavedFilter).filter_by(
+            workspace_id=workspace_id, user_id=user_id, name=nome
+        ).first()
+        if existente:
+            existente.query = json.dumps(query or {}, ensure_ascii=False)
+            sess.commit()
+            sess.refresh(existente)
+            return {"id": existente.id, "name": existente.name, "query": query}
+        filtro = SavedFilter(
+            workspace_id=workspace_id, user_id=user_id, name=nome,
+            query=json.dumps(query or {}, ensure_ascii=False),
+        )
+        sess.add(filtro)
+        sess.commit()
+        sess.refresh(filtro)
+        return {"id": filtro.id, "name": filtro.name, "query": query}

@@ -123,7 +123,7 @@
   <div class="panel">
     <h1>{{ workspace.name }}</h1>
     <p class="sub">Este workspace é protegido por senha. Digite a senha para acessar.</p>
-    <form id="loginForm">
+    <form id="loginForm" data-slug="{{ workspace.slug }}">
       <label for="password">Senha</label>
       <input type="password" id="password" placeholder="senha do workspace" required autocomplete="off">
       <button class="btn" type="submit">Acessar workspace</button>
@@ -135,30 +135,7 @@
   </footer>
 </div>
 
-<script>
-document.getElementById('loginForm').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const password = document.getElementById('password').value;
-  const erro = document.getElementById('erro');
-  erro.style.display = 'none';
-  try{
-    const r = await fetch('/api/workspace/{{ workspace.slug }}/auth', {
-      method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({password})
-    });
-    const data = await r.json();
-    if(data.ok){
-      window.location.href = '/workspace/{{ workspace.slug }}';
-    }else{
-      erro.textContent = data.erro || 'Senha incorreta.';
-      erro.style.display = 'block';
-    }
-  }catch(err){
-    erro.textContent = 'Erro ao conectar. Tente novamente.';
-    erro.style.display = 'block';
-  }
-});
-</script>
+<script src="/static/common.js"></script>
+<script src="/static/login.js"></script>
 </body>
 </html>

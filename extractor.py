@@ -3,6 +3,8 @@ from io import BytesIO
 from pypdf import PdfReader
 
 DIAS = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"]
+MAX_PDF_PAGES = 30
+MAX_TEXTO = 2_000_000
 SLOTS = [
     "07:00-08:00", "08:00-09:00", "09:00-10:00", "10:10-11:10", "11:10-12:10",
     "13:00-14:00", "14:00-15:00", "15:00-16:00", "16:10-17:10", "17:10-18:10",
@@ -51,10 +53,10 @@ def _raw_texto(reader: PdfReader) -> str:
     reader.pages[0].extract_text(visitor_text=visit)
     raw = "".join(buf)
     if not any(k in raw.lower() for k in ("discente", "nome")):
-        for pag in reader.pages[1:]:
+        for pag in reader.pages[1:MAX_PDF_PAGES]:
             pag.extract_text(visitor_text=visit)
         raw = "".join(buf)
-    return raw
+    return raw[:MAX_TEXTO]
 
 
 def extrair_texto(path: str) -> str:
@@ -72,10 +74,12 @@ def extrair_texto(path: str) -> str:
 def extrair_de_pdf_bytes(content: bytes):
     try:
         reader = PdfReader(BytesIO(content))
+        if len(reader.pages) > MAX_PDF_PAGES:
+            return None
         texto = "\n".join(
             pag.extract_text(extraction_mode="layout") or ""
-            for pag in reader.pages
-        )
+            for pag in reader.pages[:MAX_PDF_PAGES]
+        )[:MAX_TEXTO]
         if not texto.strip():
             return None
         return extrair_completo(texto, texto_raw=_raw_texto(reader))
@@ -270,10 +274,12 @@ def extrair_de_pdf(path: str):
     try:
         with open(path, "rb") as f:
             reader = PdfReader(f)
+            if len(reader.pages) > MAX_PDF_PAGES:
+                return None
             texto = "\n".join(
                 pag.extract_text(extraction_mode="layout") or ""
-                for pag in reader.pages
-            )
+                for pag in reader.pages[:MAX_PDF_PAGES]
+            )[:MAX_TEXTO]
             if not texto.strip():
                 return None
             return extrair_completo(texto, texto_raw=_raw_texto(reader))

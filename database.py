@@ -1,12 +1,28 @@
-import json, os, re, hashlib, hmac, secrets, unicodedata, socket
+import json, os, re, hashlib, hmac, secrets, sqlite3, unicodedata, socket
 from urllib.parse import urlparse, urlunparse
 from dotenv import load_dotenv
-from sqlalchemy import create_engine, ForeignKey, UniqueConstraint, Index, and_, insert, or_, text
+from sqlalchemy import (
+    create_engine, event, ForeignKey, UniqueConstraint, Index, and_, insert, or_, text,
+)
+from sqlalchemy.engine import Engine
 from sqlalchemy.pool import NullPool, QueuePool
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, Session
 from datetime import datetime, timezone
 
 load_dotenv()
+
+
+@event.listens_for(Engine, "connect")
+def _ativar_fk_sqlite(dbapi_connection, connection_record):
+    """SQLite não aplica ON DELETE CASCADE sem PRAGMA foreign_keys=ON.
+
+    O listener vale para qualquer engine SQLite criada no processo (inclusive
+    a dos testes), garantindo que dev e CI não acumulem linhas órfãs.
+    """
+    if isinstance(dbapi_connection, sqlite3.Connection):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "data")
@@ -66,8 +82,7 @@ def get_engine():
 engine = None
 
 
-class Base(DeclarativeBase):
-    pass
+from db_base import Base  # noqa: E402  (Base compartilhada com models_projects)
 
 
 class Workspace(Base):
@@ -275,9 +290,16 @@ class ScheduleEntry(Base):
 
     __tablename__ = "schedule_entries"
     # Índice composto: acelera a checagem de duplicados por (workspace, equipe)
-    # e a listagem da escala por workspace.
+    # e a listagem da escala por workspace. O índice único impede, no banco,
+    # que a mesma equipe apareça duas vezes no mesmo dia/horário (várias
+    # equipes diferentes no mesmo horário continuam permitidas).
     __table_args__ = (
         Index("ix_schedule_entries_ws_team_day_slot", "workspace_id", "team_id", "day", "slot"),
+        Index(
+            "uq_schedule_entries_ws_team_day_slot",
+            "workspace_id", "team_id", "day", "slot",
+            unique=True,
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -290,6 +312,11 @@ class ScheduleEntry(Base):
     day: Mapped[int] = mapped_column(nullable=False)
     slot: Mapped[int] = mapped_column(nullable=False)
     task: Mapped[str] = mapped_column(default="")
+    # Vínculo opcional com uma tarefa da suíte de projetos. O campo textual
+    # ``task`` continua existindo para compatibilidade com a escala antiga.
+    task_id: Mapped[int] = mapped_column(
+        ForeignKey("tasks.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     status: Mapped[str] = mapped_column(default="planejado")
     created_by_user_id: Mapped[int] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
@@ -309,6 +336,7 @@ class ScheduleEntry(Base):
             "day": self.day,
             "slot": self.slot,
             "task": self.task,
+            "task_id": self.task_id,
             "status": self.status,
             "created_by_user_id": self.created_by_user_id,
             "created_at": self.created_at,
@@ -363,6 +391,28 @@ def init_db():
     _migrate(engine)
 
 
+def _deduplicar_schedule_entries(engine):
+    """Remove entradas repetidas da escala antes de criar o índice único.
+
+    Mantém a entrada de menor id de cada (workspace, equipe, dia, slot).
+    """
+    with Session(engine) as sess:
+        vistos = set()
+        duplicadas = []
+        entradas = sess.query(ScheduleEntry).order_by(ScheduleEntry.id).all()
+        for entrada in entradas:
+            chave = (entrada.workspace_id, entrada.team_id, entrada.day, entrada.slot)
+            if chave in vistos:
+                duplicadas.append(entrada.id)
+            else:
+                vistos.add(chave)
+        if duplicadas:
+            sess.query(ScheduleEntry).filter(
+                ScheduleEntry.id.in_(duplicadas)
+            ).delete(synchronize_session=False)
+            sess.commit()
+
+
 def _migrate(engine):
     from sqlalchemy import inspect, text
 
@@ -386,11 +436,47 @@ def _migrate(engine):
                 conn.execute(text("ALTER TABLE workspaces ADD COLUMN owner_id INTEGER"))
 
     if "schedule_entries" in tables:
+        entry_cols = {c["name"] for c in insp.get_columns("schedule_entries")}
         with engine.begin() as conn:
+            if "task_id" not in entry_cols:
+                conn.execute(text("ALTER TABLE schedule_entries ADD COLUMN task_id INTEGER"))
+        indices = {i["name"] for i in insp.get_indexes("schedule_entries")}
+        with engine.begin() as conn:
+            if "ix_schedule_entries_task_id" not in indices:
+                conn.execute(text(
+                    "CREATE INDEX IF NOT EXISTS ix_schedule_entries_task_id "
+                    "ON schedule_entries (task_id)"
+                ))
             conn.execute(text(
                 "CREATE INDEX IF NOT EXISTS ix_schedule_entries_ws_team_day_slot "
                 "ON schedule_entries (workspace_id, team_id, day, slot)"
             ))
+        if "uq_schedule_entries_ws_team_day_slot" not in indices:
+            # Bases antigas podem ter duplicatas criadas antes da validação
+            # na API; removê-las é pré-requisito para o índice único.
+            _deduplicar_schedule_entries(engine)
+            with engine.begin() as conn:
+                conn.execute(text(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS uq_schedule_entries_ws_team_day_slot "
+                    "ON schedule_entries (workspace_id, team_id, day, slot)"
+                ))
+
+    if "projects" in tables:
+        proj_cols = {c["name"] for c in insp.get_columns("projects")}
+        with engine.begin() as conn:
+            if "space_id" not in proj_cols:
+                conn.execute(text("ALTER TABLE projects ADD COLUMN space_id INTEGER"))
+                conn.execute(text(
+                    "CREATE INDEX IF NOT EXISTS ix_projects_space_id ON projects (space_id)"
+                ))
+
+    if "spaces" in tables:
+        space_cols = {c["name"] for c in insp.get_columns("spaces")}
+        with engine.begin() as conn:
+            if "team_id" not in space_cols:
+                conn.execute(text(
+                    "ALTER TABLE spaces ADD COLUMN team_id INTEGER REFERENCES teams(id) ON DELETE SET NULL"
+                ))
 
 
 def create_workspace(name: str, password: str | None = None, owner_id: int | None = None):
@@ -419,6 +505,11 @@ def delete_workspace(slug: str):
         ws = sess.query(Workspace).filter_by(slug=slug).first()
         if not ws:
             return False
+        # Dados do módulo de projetos (tabelas criadas em models_projects).
+        # A importação é tardia para evitar ciclo database -> projects_db.
+        import projects_db
+
+        projects_db.delete_workspace_data(ws.id, sess=sess)
         team_ids = [t.id for t in sess.query(Team).filter_by(workspace_id=ws.id).all()]
         sess.query(ScheduleEntry).filter_by(workspace_id=ws.id).delete()
         if team_ids:
@@ -653,65 +744,85 @@ def update_own_busy(
 def add_member(
     workspace_id: int, name: str, course: str, busy: list, force: bool = False, user_id: int | None = None
 ):
+    """Cria ou atualiza um integrante.
+
+    Com ``force``, a atualização só acontece quando o registro é do próprio
+    usuário (ou ainda não está vinculado a ninguém). Um membro já vinculado a
+    outra conta nunca é sobrescrito, mesmo com ``force``.
+    """
     name = _sanitize_texto(name)
     course = _sanitize_texto(course, max_len=60)
+    member = None
+    erro = None
     with Session(get_engine()) as sess:
-        existing = None
-        if user_id is not None and force:
-            existing = (
+        proprio = None
+        if user_id is not None:
+            proprio = (
                 sess.query(Member)
                 .filter_by(workspace_id=workspace_id, user_id=user_id)
                 .first()
             )
-            if existing:
-                existing.name = name
-                existing.course = course
-                existing.schedule = json.dumps(busy)
-                existing.removed_busy = "[]"
-                existing.updated_at = datetime.now(timezone.utc).isoformat()
-                sess.commit()
-                sess.refresh(existing)
-                return existing, None
-        if existing is None:
-            existing = (
+
+        if force and proprio is not None:
+            proprio.name = name
+            proprio.course = course
+            proprio.schedule = json.dumps(busy)
+            proprio.removed_busy = "[]"
+            proprio.updated_at = datetime.now(timezone.utc).isoformat()
+            member = proprio
+        else:
+            por_nome = (
                 sess.query(Member)
                 .filter_by(workspace_id=workspace_id, name=name)
                 .first()
             )
-        if existing and not force:
-            return None, "Já existe um membro com este nome."
-        if existing:
-            existing.schedule = json.dumps(busy)
-            existing.removed_busy = "[]"
-            existing.course = course
-            if user_id is not None and existing.user_id is None:
-                existing.user_id = user_id
-            existing.updated_at = datetime.now(timezone.utc).isoformat()
+            if por_nome is not None:
+                dono = por_nome.user_id
+                if not force:
+                    erro = "Já existe um membro com este nome."
+                elif dono is not None and dono != user_id:
+                    erro = (
+                        "Já existe um membro com este nome vinculado a outra conta. "
+                        "Peça a um administrador para revisar o cadastro."
+                    )
+                else:
+                    por_nome.schedule = json.dumps(busy)
+                    por_nome.removed_busy = "[]"
+                    por_nome.course = course
+                    if user_id is not None and por_nome.user_id is None:
+                        por_nome.user_id = user_id
+                    por_nome.updated_at = datetime.now(timezone.utc).isoformat()
+                    member = por_nome
+            elif erro is None:
+                count = (
+                    sess.query(Member).filter_by(workspace_id=workspace_id).count()
+                )
+                color = CORES[count % len(CORES)]
+                member = Member(
+                    workspace_id=workspace_id,
+                    name=name,
+                    course=course,
+                    schedule=json.dumps(busy),
+                    color=color,
+                    user_id=user_id,
+                )
+                sess.add(member)
+
+        if member is not None:
             sess.commit()
-            sess.refresh(existing)
-            return existing, None
-        count = (
-            sess.query(Member).filter_by(workspace_id=workspace_id).count()
-        )
-        color = CORES[count % len(CORES)]
-        member = Member(
-            workspace_id=workspace_id,
-            name=name,
-            course=course,
-            schedule=json.dumps(busy),
-            color=color,
-            user_id=user_id,
-        )
-        sess.add(member)
-        sess.commit()
-        sess.refresh(member)
-        return member, None
+            sess.refresh(member)
+    return member, erro
 
 
 def remove_member(member_id: int, workspace_id: int):
     with Session(get_engine()) as sess:
         m = sess.query(Member).filter_by(id=member_id, workspace_id=workspace_id).first()
         if m:
+            # Limpeza explícita (além das FKs) para funcionar em bancos antigos
+            # onde as cascatas podem não ter sido aplicadas.
+            import projects_db
+
+            projects_db.remove_member_references(member_id, sess=sess)
             sess.query(TeamMember).filter_by(member_id=member_id).delete()
             sess.delete(m)
             sess.commit()
@@ -941,6 +1052,7 @@ def add_schedule_entry(
     task: str = "",
     status: str = "planejado",
     created_by_user_id: int | None = None,
+    task_id: int | None = None,
 ):
     with Session(get_engine()) as sess:
         entry = ScheduleEntry(
@@ -949,6 +1061,7 @@ def add_schedule_entry(
             day=day,
             slot=slot,
             task=_sanitize_texto(task, max_len=200),
+            task_id=task_id,
             status=status,
             created_by_user_id=created_by_user_id,
         )
@@ -966,6 +1079,7 @@ def update_schedule_entry(
     team_id: int | None = None,
     day: int | None = None,
     slot: int | None = None,
+    task_id: int | None = None,
 ):
     with Session(get_engine()) as sess:
         e = sess.query(ScheduleEntry).filter_by(id=entry_id, workspace_id=workspace_id).first()
@@ -973,6 +1087,8 @@ def update_schedule_entry(
             return None
         if task is not None:
             e.task = _sanitize_texto(task, max_len=200)
+        if task_id is not None:
+            e.task_id = task_id
         if status is not None:
             e.status = status
         if team_id is not None:
@@ -997,19 +1113,19 @@ def delete_schedule_entry(entry_id: int, workspace_id: int):
         return True
 
 
-def add_schedule_entries_bulk(
+def add_schedule_entries_bulk_times(
     workspace_id: int,
-    team_id: int,
-    cells,
+    entries,
     task: str = "",
     status: str = "planejado",
     created_by_user_id: int | None = None,
 ):
-    """Insere várias entradas da escala em UMA ida ao banco (INSERT com RETURNING).
+    """Insere entradas de VÁRIAS equipes em UMA única transação.
 
-    Recebe `cells` como iterável de pares (dia, slot). Retorna a lista de dicts
-    das entradas criadas (com id), na ordem recebida.
+    `entries` é um iterável de tuplas (team_id, day, slot). Retorna a lista de
+    dicts completos das entradas criadas, na mesma ordem recebida.
     """
+    entradas = list(entries)
     task = _sanitize_texto(task, max_len=200)
     now = datetime.now(timezone.utc).isoformat()
     rows = [
@@ -1024,22 +1140,51 @@ def add_schedule_entries_bulk(
             "created_at": now,
             "updated_at": now,
         }
-        for (d, s) in cells
+        for (team_id, d, s) in entradas
     ]
     if not rows:
         return []
     with Session(get_engine()) as sess:
-        # INSERT com RETURNING: UMA query para inserir e recuperar os ids.
+        # Um único INSERT com RETURNING: ou todas as entradas são gravadas,
+        # ou nenhuma é (atomicidade entre as equipes do mesmo bloco).
         stmt = (
             insert(ScheduleEntry.__table__)
-            .returning(ScheduleEntry.id, ScheduleEntry.day, ScheduleEntry.slot)
+            .returning(
+                ScheduleEntry.id,
+                ScheduleEntry.team_id,
+                ScheduleEntry.day,
+                ScheduleEntry.slot,
+            )
         )
         result = sess.execute(stmt, rows)
-        criadas = [{"id": row[0], "day": row[1], "slot": row[2]} for row in result]
+        id_por_chave = {}
+        for row in result:
+            id_por_chave[(row[1], row[2], row[3])] = row[0]
         sess.commit()
-        # Construir dicts completos na ordem das células
-        criadas_por_par = {(e["day"], e["slot"]): e for e in criadas}
-        return [criadas_por_par[(d, s)] for (d, s) in cells]
+        # Constrói os dicts completos com os valores enviados + id retornado.
+        criadas = []
+        for row in rows:
+            entrada = dict(row)
+            chave = (row["team_id"], row["day"], row["slot"])
+            entrada["id"] = id_por_chave[chave]
+            criadas.append(entrada)
+        return criadas
+
+
+def add_schedule_entries_bulk(
+    workspace_id: int,
+    team_id: int,
+    cells,
+    task: str = "",
+    status: str = "planejado",
+    created_by_user_id: int | None = None,
+):
+    """Atalho para várias células de UMA equipe (mantém o contrato antigo)."""
+    entradas = [(team_id, d, s) for (d, s) in cells]
+    return add_schedule_entries_bulk_times(
+        workspace_id, entradas, task=task, status=status,
+        created_by_user_id=created_by_user_id,
+    )
 
 
 def delete_schedule_entries_bulk(entry_ids, workspace_id: int) -> int:
@@ -1057,3 +1202,29 @@ def delete_schedule_entries_bulk(entry_ids, workspace_id: int) -> int:
         )
         sess.commit()
         return int(n or 0)
+
+
+# Importa os modelos da suíte de projetos no fim do módulo para que
+# ``Base.metadata.create_all()`` enxergue as tabelas novas. O import precisa
+# acontecer depois da declaração dos modelos existentes (o módulo usa FKs
+# textuais para ``members``/``teams``/``users``).
+from models_projects import (  # noqa: E402,F401
+    ActivityEvent,
+    AutomationRule,
+    ChecklistItem,
+    Comment,
+    Label,
+    Notification,
+    Project,
+    ProjectColumn,
+    SavedFilter,
+    Space,
+    SpaceMember,
+    Sprint,
+    Task,
+    TaskDependency,
+    TaskLabel,
+    TaskLink,
+    Watcher,
+)
+
