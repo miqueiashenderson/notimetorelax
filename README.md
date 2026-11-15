@@ -72,6 +72,9 @@ Configure um arquivo `.env` na raiz do projeto para desenvolvimento local ou def
 
 Quando as credenciais Google estão configuradas, o sistema exige login com conta Google para criar ou gerenciar workspaces e vincular integrantes. Os horários de aula extraídos do SIGAA são vinculados ao perfil do usuário, permitindo registrar compromissos extras e sincronizar disponibilidade entre diferentes equipes.
 
+Para configurar os e-mails automáticos de atribuição de tarefas, consulte
+[`docs/README_EMAIL.md`](docs/README_EMAIL.md).
+
 ### E-mails de atribuição
 
 Quando uma tarefa é atribuída a uma pessoa ou equipe, o sistema procura os
