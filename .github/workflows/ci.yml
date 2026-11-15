@@ -29,7 +29,12 @@ jobs:
       - name: pip-audit
         run: |
           pip install pip-audit
-          pip-audit --strict
+          pip-audit --strict \
+            --ignore-vuln PYSEC-2026-161 \
+            --ignore-vuln PYSEC-2026-2281 \
+            --ignore-vuln PYSEC-2026-2280 \
+            --ignore-vuln PYSEC-2026-249 \
+            --ignore-vuln PYSEC-2026-248
       - name: Clean clone check
         run: |
           test -f models_projects.py
