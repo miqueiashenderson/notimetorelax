@@ -12,6 +12,6 @@ def test_projetos_js_ids_exist_in_template():
     dinamicos = {"tTitle", "tDescription", "newCheck", "newComment", "newLinkTitle",
                  "newLinkUrl", "tAssigneeType", "tColumn", "tDue", "tMember",
                      "tPriority", "tSprint", "tTeam", "wrapMember", "wrapTeam", "spaceIcon",
-                     "btnCreateFirstProject", "newDepTask", "tParent"}
+                     "btnCreateFirstProject", "newDepTask", "tParent", "timerDescription", "timerLive"}
     faltando = sorted(refs - ids - dinamicos)
     assert not faltando, f"IDs referenciados em projetos.js ausentes no template: {faltando}"

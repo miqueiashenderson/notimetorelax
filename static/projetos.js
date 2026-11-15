@@ -60,6 +60,7 @@ let SELECTED_TASK_IDS = new Set();
 let CALENDAR_CURSOR = new Date();
 const COLLAPSED_TREE_TASKS = new Set();
 let TREE_ZOOM = 1;
+let TIMER_INTERVAL = null;
 let TASK_EDIT = null;
 let TASK_CACHE = {};
 let draggedTaskId = null;
@@ -1391,6 +1392,10 @@ async function abrirTarefa(taskId) {
 function fecharTarefa() {
   $('taskOverlay').hidden = true;
   TASK_EDIT = null;
+  if (TIMER_INTERVAL) {
+    clearInterval(TIMER_INTERVAL);
+    TIMER_INTERVAL = null;
+  }
 }
 
 function novaSubtarefa(parentTaskId) {
@@ -1410,6 +1415,10 @@ function novaSubtarefa(parentTaskId) {
 function renderTaskModal() {
   const t = TASK_EDIT;
   if (!t) return;
+  if (TIMER_INTERVAL) {
+    clearInterval(TIMER_INTERVAL);
+    TIMER_INTERVAL = null;
+  }
   const tipo = t.assignee_team_id ? 'team' : (t.assignee_member_id ? 'member' : 'none');
   const membrosOpt = MEMBERS.map(m => {
     let dispInfo = '';
@@ -1439,7 +1448,15 @@ function renderTaskModal() {
   const progressoSubtarefas = t.subtasks_total ? ' (' + t.subtasks_done + '/' + t.subtasks_total + ')' : '';
   const registrosTempo = t.time_entries || [];
   const meuCronometro = USER ? registrosTempo.find(item => item.user_id === USER.id && !item.ended_at) : null;
-  const tempoTotal = registrosTempo.reduce((total, item) => total + Number(item.duration_seconds || 0), 0);
+  const segundosAtivos = item => {
+    let resultado = Number(item.duration_seconds || 0);
+    if (!item.ended_at && item.started_at) {
+      const inicio = new Date(item.started_at).getTime();
+      if (!Number.isNaN(inicio)) resultado += Math.max(0, Math.floor((Date.now() - inicio) / 1000));
+    }
+    return resultado;
+  };
+  const tempoTotal = registrosTempo.reduce((total, item) => total + segundosAtivos(item), 0);
   const formatarTempo = segundos => {
     const minutos = Math.floor(segundos / 60);
     const horas = Math.floor(minutos / 60);
@@ -1450,7 +1467,7 @@ function renderTaskModal() {
   const tempoHtml =
     '<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px;">' +
       '<h4 style="margin:0 0 8px;font-size:12.5px;">Tempo trabalhado · ' + formatarTempo(tempoTotal) + '</h4>' +
-      (meuCronometro ? '<button class="btn btn-sm btn-danger" id="btnStopTimer">Parar cronômetro</button>' : '<button class="btn btn-sm" id="btnStartTimer">Iniciar cronômetro</button>') +
+      (meuCronometro ? '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><strong id="timerLive" style="font:700 13px var(--mono);color:var(--cyan);">' + formatarTempo(segundosAtivos(meuCronometro)) + '</strong><button class="btn btn-sm btn-danger" id="btnStopTimer">Parar cronômetro</button></div>' : '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;"><input id="timerDescription" placeholder="O que você está fazendo?" style="flex:1;min-width:180px;font-size:12px;padding:6px 8px;"><button class="btn btn-sm" id="btnStartTimer">Iniciar cronômetro</button></div>') +
       '<div style="margin-top:8px;display:flex;flex-direction:column;gap:4px;">' +
         registrosTempo.slice(0, 5).map(item => '<span class="task-list-muted">' + esc(item.user_name || 'Usuário') + ' · ' + formatarTempo(Number(item.duration_seconds || 0)) + (item.ended_at ? '' : ' · ativo') + '</span>').join('') +
       '</div>' +
@@ -1613,12 +1630,19 @@ function renderTaskModal() {
     if (startTimer) startTimer.addEventListener('click', iniciarCronometro);
     const stopTimer = body.querySelector('#btnStopTimer');
     if (stopTimer) stopTimer.addEventListener('click', pararCronometro);
+    if (meuCronometro) {
+      TIMER_INTERVAL = setInterval(() => {
+        const live = $('timerLive');
+        if (live) live.textContent = formatarTempo(segundosAtivos(meuCronometro));
+      }, 1000);
+    }
   }
 }
 
 async function iniciarCronometro() {
+  const description = $('timerDescription');
   const r = await api(base() + '/tasks/' + TASK_EDIT.id + '/time/start', {
-    method: 'POST', headers: JSONHDR, body: JSON.stringify({}),
+    method: 'POST', headers: JSONHDR, body: JSON.stringify({ description: description ? description.value.trim() : '' }),
   });
   if (!r.ok) toast((r.data && r.data.erro) || 'Não foi possível iniciar o cronômetro.', true);
   else await recarregarTarefaAtual();
