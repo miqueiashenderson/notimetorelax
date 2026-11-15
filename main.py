@@ -2508,6 +2508,17 @@ async def api_stop_task_time(request: Request, slug: str, task_id: int):
     return resposta
 
 
+@app.get("/api/workspace/{slug}/time/active")
+async def api_active_time(request: Request, slug: str):
+    ws, err = _load_authed_ws(request, slug)
+    resposta = err
+    if not resposta:
+        resposta = JSONResponse(
+            projects_db.get_active_time_entry(ws.id, _current_user_id(request)) or {}
+        )
+    return resposta
+
+
 # ─── Notificações, automações e filtros salvos ──────────────────────────────
 
 
@@ -2527,6 +2538,16 @@ async def api_read_notification(request: Request, slug: str, notification_id: in
     if not projects_db.mark_notification_read(notification_id, ws.id, _current_user_id(request)):
         return JSONResponse({"erro": "Notificação não encontrada."}, status_code=404)
     return JSONResponse({"ok": True})
+
+
+@app.delete("/api/workspace/{slug}/notifications")
+async def api_clear_notifications(request: Request, slug: str):
+    ws, err = _load_authed_ws(request, slug)
+    resposta = err
+    if not resposta:
+        total = projects_db.clear_notifications(ws.id, _current_user_id(request))
+        resposta = JSONResponse({"ok": True, "deleted": total})
+    return resposta
 
 
 @app.get("/api/workspace/{slug}/projects/{project_id}/automations")

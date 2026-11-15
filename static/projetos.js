@@ -61,6 +61,8 @@ let CALENDAR_CURSOR = new Date();
 const COLLAPSED_TREE_TASKS = new Set();
 let TREE_ZOOM = 1;
 let TIMER_INTERVAL = null;
+let GLOBAL_TIMER = null;
+let GLOBAL_TIMER_INTERVAL = null;
 let TASK_EDIT = null;
 let TASK_CACHE = {};
 let draggedTaskId = null;
@@ -637,6 +639,107 @@ async function abrirNotificacao(item) {
   if (taskId) abrirTarefa(Number(taskId));
 }
 
+function formatarDuracaoGlobal(segundos) {
+  const total = Math.max(0, Number(segundos || 0));
+  const horas = Math.floor(total / 3600);
+  const minutos = Math.floor((total % 3600) / 60);
+  const segundosRestantes = total % 60;
+  return String(horas).padStart(2, '0') + ':' + String(minutos).padStart(2, '0') + ':' + String(segundosRestantes).padStart(2, '0');
+}
+
+function segundosGlobalTimer() {
+  let resultado = 0;
+  if (GLOBAL_TIMER) {
+    resultado = Number(GLOBAL_TIMER.duration_seconds || 0);
+    if (GLOBAL_TIMER.started_at) {
+      const inicio = new Date(GLOBAL_TIMER.started_at).getTime();
+      if (!Number.isNaN(inicio)) resultado += Math.max(0, Math.floor((Date.now() - inicio) / 1000));
+    }
+  }
+  return resultado;
+}
+
+function renderGlobalTimerTasks() {
+  const select = $('globalTimerTask');
+  if (!select) return;
+  const atual = select.value;
+  const tarefas = Object.values(TASK_CACHE).sort((a, b) => String(a.title).localeCompare(String(b.title)));
+  let html = '<option value="">Selecione uma tarefa</option>';
+  html += tarefas.map(tarefa => '<option value="' + tarefa.id + '">#' + tarefa.id + ' · ' + esc(tarefa.title) + '</option>').join('');
+  select.innerHTML = html;
+  if (atual) select.value = atual;
+}
+
+function renderGlobalTimer() {
+  const popup = $('globalTimerPopup');
+  const display = $('globalTimerDisplay');
+  const start = $('btnGlobalTimerStart');
+  const stop = $('btnGlobalTimerStop');
+  const select = $('globalTimerTask');
+  const description = $('globalTimerDescription');
+  const label = $('globalTimerLabel');
+  if (!popup || !display || !start || !stop || !select || !description) return;
+  display.textContent = formatarDuracaoGlobal(segundosGlobalTimer());
+  const ativo = Boolean(GLOBAL_TIMER);
+  start.hidden = ativo;
+  stop.hidden = !ativo;
+  select.disabled = ativo;
+  description.disabled = ativo;
+  if (ativo) {
+    select.value = String(GLOBAL_TIMER.task_id);
+    description.value = GLOBAL_TIMER.description || '';
+    if (label) label.textContent = formatarDuracaoGlobal(segundosGlobalTimer());
+  } else if (label) {
+    label.textContent = 'Cronômetro';
+  }
+}
+
+async function carregarCronometroGlobal() {
+  const r = await api(base() + '/time/active');
+  if (r.ok) GLOBAL_TIMER = r.data && r.data.id ? r.data : null;
+  renderGlobalTimer();
+  if (GLOBAL_TIMER && !GLOBAL_TIMER_INTERVAL) {
+    GLOBAL_TIMER_INTERVAL = setInterval(renderGlobalTimer, 1000);
+  }
+  if (!GLOBAL_TIMER && GLOBAL_TIMER_INTERVAL) {
+    clearInterval(GLOBAL_TIMER_INTERVAL);
+    GLOBAL_TIMER_INTERVAL = null;
+  }
+}
+
+async function iniciarCronometroGlobal() {
+  const select = $('globalTimerTask');
+  const description = $('globalTimerDescription');
+  const taskId = select ? Number(select.value) : 0;
+  if (!taskId) {
+    toast('Selecione uma tarefa para iniciar o cronômetro.', true);
+  } else {
+    const r = await api(base() + '/tasks/' + taskId + '/time/start', {
+      method: 'POST', headers: JSONHDR,
+      body: JSON.stringify({ description: description ? description.value.trim() : '' }),
+    });
+    if (!r.ok) toast((r.data && r.data.erro) || 'Não foi possível iniciar o cronômetro.', true);
+    else {
+      await carregarCronometroGlobal();
+      if (!GLOBAL_TIMER_INTERVAL) GLOBAL_TIMER_INTERVAL = setInterval(renderGlobalTimer, 1000);
+    }
+  }
+}
+
+async function pararCronometroGlobal() {
+  if (!GLOBAL_TIMER) return;
+  const r = await api(base() + '/tasks/' + GLOBAL_TIMER.task_id + '/time/stop', { method: 'POST' });
+  if (!r.ok) toast((r.data && r.data.erro) || 'Não foi possível parar o cronômetro.', true);
+  else {
+    GLOBAL_TIMER = null;
+    renderGlobalTimer();
+    if (GLOBAL_TIMER_INTERVAL) {
+      clearInterval(GLOBAL_TIMER_INTERVAL);
+      GLOBAL_TIMER_INTERVAL = null;
+    }
+  }
+}
+
 function montarQueryFiltros() {
   const qs = new URLSearchParams();
   if (FILTERS.search) qs.set('search', FILTERS.search);
@@ -708,6 +811,7 @@ async function carregarProjeto() {
       TASK_CACHE = {};
       (BOARD.columns || []).forEach(c => (c.tasks || []).forEach(t => { TASK_CACHE[t.id] = t; }));
       (BACKLOG || []).forEach(t => { TASK_CACHE[t.id] = t; });
+      renderGlobalTimerTasks();
 
       renderSprintsFiltro();
       atualizarFiltrosUI();
@@ -1446,32 +1550,6 @@ function renderTaskModal() {
     '</div>'
   ).join('');
   const progressoSubtarefas = t.subtasks_total ? ' (' + t.subtasks_done + '/' + t.subtasks_total + ')' : '';
-  const registrosTempo = t.time_entries || [];
-  const meuCronometro = USER ? registrosTempo.find(item => item.user_id === USER.id && !item.ended_at) : null;
-  const segundosAtivos = item => {
-    let resultado = Number(item.duration_seconds || 0);
-    if (!item.ended_at && item.started_at) {
-      const inicio = new Date(item.started_at).getTime();
-      if (!Number.isNaN(inicio)) resultado += Math.max(0, Math.floor((Date.now() - inicio) / 1000));
-    }
-    return resultado;
-  };
-  const tempoTotal = registrosTempo.reduce((total, item) => total + segundosAtivos(item), 0);
-  const formatarTempo = segundos => {
-    const minutos = Math.floor(segundos / 60);
-    const horas = Math.floor(minutos / 60);
-    const minutosRestantes = minutos % 60;
-    if (horas) return horas + 'h ' + minutosRestantes + 'min';
-    return minutos + 'min';
-  };
-  const tempoHtml =
-    '<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px;">' +
-      '<h4 style="margin:0 0 8px;font-size:12.5px;">Tempo trabalhado · ' + formatarTempo(tempoTotal) + '</h4>' +
-      (meuCronometro ? '<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;"><strong id="timerLive" style="font:700 13px var(--mono);color:var(--cyan);">' + formatarTempo(segundosAtivos(meuCronometro)) + '</strong><button class="btn btn-sm btn-danger" id="btnStopTimer">Parar cronômetro</button></div>' : '<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;"><input id="timerDescription" placeholder="O que você está fazendo?" style="flex:1;min-width:180px;font-size:12px;padding:6px 8px;"><button class="btn btn-sm" id="btnStartTimer">Iniciar cronômetro</button></div>') +
-      '<div style="margin-top:8px;display:flex;flex-direction:column;gap:4px;">' +
-        registrosTempo.slice(0, 5).map(item => '<span class="task-list-muted">' + esc(item.user_name || 'Usuário') + ' · ' + formatarTempo(Number(item.duration_seconds || 0)) + (item.ended_at ? '' : ' · ativo') + '</span>').join('') +
-      '</div>' +
-    '</div>';
   if (!t.isNew) {
     const checklist = (t.checklist || []).map(item =>
       '<div class="checklist-item' + (item.done ? ' done' : '') + '">' +
@@ -1521,7 +1599,7 @@ function renderTaskModal() {
             '</select>' +
             '<button class="btn btn-sm" id="btnAddDep">Bloquear</button>' +
           '</div>' : '') +
-      '</div>' + tempoHtml;
+      '</div>';
 
     extras =
       '<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px;">' +
@@ -1626,32 +1704,7 @@ function renderTaskModal() {
     if (addComment) addComment.addEventListener('click', adicionarComentario);
     const addSubtask = body.querySelector('#btnAddSubtask');
     if (addSubtask) addSubtask.addEventListener('click', () => novaSubtarefa(t.id));
-    const startTimer = body.querySelector('#btnStartTimer');
-    if (startTimer) startTimer.addEventListener('click', iniciarCronometro);
-    const stopTimer = body.querySelector('#btnStopTimer');
-    if (stopTimer) stopTimer.addEventListener('click', pararCronometro);
-    if (meuCronometro) {
-      TIMER_INTERVAL = setInterval(() => {
-        const live = $('timerLive');
-        if (live) live.textContent = formatarTempo(segundosAtivos(meuCronometro));
-      }, 1000);
-    }
   }
-}
-
-async function iniciarCronometro() {
-  const description = $('timerDescription');
-  const r = await api(base() + '/tasks/' + TASK_EDIT.id + '/time/start', {
-    method: 'POST', headers: JSONHDR, body: JSON.stringify({ description: description ? description.value.trim() : '' }),
-  });
-  if (!r.ok) toast((r.data && r.data.erro) || 'Não foi possível iniciar o cronômetro.', true);
-  else await recarregarTarefaAtual();
-}
-
-async function pararCronometro() {
-  const r = await api(base() + '/tasks/' + TASK_EDIT.id + '/time/stop', { method: 'POST' });
-  if (!r.ok) toast((r.data && r.data.erro) || 'Não foi possível parar o cronômetro.', true);
-  else await recarregarTarefaAtual();
 }
 
 function coletarCamposTarefa() {
@@ -2553,12 +2606,41 @@ function bindEvents() {
       notificationPanel.hidden = true;
       notifications.setAttribute('aria-expanded', 'false');
     });
+    const clearNotifications = $('btnClearNotifications');
+    if (clearNotifications) clearNotifications.addEventListener('click', async () => {
+      const r = await api(base() + '/notifications', { method: 'DELETE' });
+      if (!r.ok) toast('Não foi possível limpar as notificações.', true);
+      else {
+        NOTIFICATIONS = [];
+        renderNotificacoes();
+        toast('Notificações limpas.');
+      }
+    });
     $('notificationList').addEventListener('click', e => {
       const itemElement = e.target.closest('[data-notification-id]');
       if (!itemElement) return;
       const item = NOTIFICATIONS.find(notification => notification.id === Number(itemElement.dataset.notificationId));
       if (item) abrirNotificacao(item);
     });
+  }
+
+  const globalTimerButton = $('btnGlobalTimer');
+  const globalTimerPopup = $('globalTimerPopup');
+  if (globalTimerButton && globalTimerPopup) {
+    globalTimerButton.addEventListener('click', async () => {
+      globalTimerPopup.hidden = !globalTimerPopup.hidden;
+      globalTimerButton.classList.toggle('active', !globalTimerPopup.hidden);
+      if (!globalTimerPopup.hidden) {
+        renderGlobalTimerTasks();
+        await carregarCronometroGlobal();
+      }
+    });
+    $('btnGlobalTimerClose').addEventListener('click', () => {
+      globalTimerPopup.hidden = true;
+      globalTimerButton.classList.remove('active');
+    });
+    $('btnGlobalTimerStart').addEventListener('click', iniciarCronometroGlobal);
+    $('btnGlobalTimerStop').addEventListener('click', pararCronometroGlobal);
   }
 
   $('taskBody').addEventListener('click', async e => {
@@ -2597,6 +2679,8 @@ function bindEvents() {
   });
 
   bindDrag();
+  renderGlobalTimerTasks();
+  carregarCronometroGlobal();
 }
 
 function init() {

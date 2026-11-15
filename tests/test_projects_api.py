@@ -277,6 +277,9 @@ class TestTarefas:
         )
         assert inicio.status_code == 200
         assert inicio.json()["user_id"] == usuario.id
+        ativo = client.get(f"/api/workspace/{workspace.slug}/time/active")
+        assert ativo.status_code == 200
+        assert ativo.json()["task_id"] == tarefa["id"]
         duplicado = client.post(
             f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}/time/start",
             json={},
@@ -600,6 +603,9 @@ class TestFiltrosENotificacoes:
         )
         assert marcada.status_code == 200
         assert client.get(f"/api/workspace/{workspace.slug}/notifications").json()[0]["read"] is True
+        limpa = client.delete(f"/api/workspace/{workspace.slug}/notifications")
+        assert limpa.status_code == 200
+        assert client.get(f"/api/workspace/{workspace.slug}/notifications").json() == []
 
     def test_envia_email_ao_designar_pessoa(self, client, workspace, members, session, monkeypatch):
         from database import get_or_create_user

@@ -3141,11 +3141,19 @@ def start_time_entry(task_id: int, workspace_id: int, user_id, description: str 
             if not tarefa:
                 erro = "Tarefa não encontrada."
             else:
-                ativo = sess.query(TimeEntry).filter_by(
-                    task_id=task_id, user_id=user_id, ended_at=None
-                ).first()
+                ativo = (
+                    sess.query(TimeEntry)
+                    .join(Task, TimeEntry.task_id == Task.id)
+                    .join(Project, Task.project_id == Project.id)
+                    .filter(
+                        TimeEntry.user_id == user_id,
+                        TimeEntry.ended_at.is_(None),
+                        Project.workspace_id == workspace_id,
+                    )
+                    .first()
+                )
                 if ativo:
-                    erro = "Você já tem um cronômetro ativo nesta tarefa."
+                    erro = "Você já tem um cronômetro ativo neste workspace."
                 else:
                     entry = TimeEntry(
                         task_id=task_id,
@@ -3157,6 +3165,40 @@ def start_time_entry(task_id: int, workspace_id: int, user_id, description: str 
                     sess.refresh(entry)
                     resultado = entry.to_dict()
     return resultado, erro
+
+
+def get_active_time_entry(workspace_id: int, user_id):
+    resultado = None
+    if user_id:
+        with Session(get_engine()) as sess:
+            row = (
+                sess.query(TimeEntry, Task)
+                .join(Task, TimeEntry.task_id == Task.id)
+                .join(Project, Task.project_id == Project.id)
+                .filter(
+                    TimeEntry.user_id == user_id,
+                    TimeEntry.ended_at.is_(None),
+                    Project.workspace_id == workspace_id,
+                )
+                .order_by(TimeEntry.started_at.desc(), TimeEntry.id.desc())
+                .first()
+            )
+            if row:
+                entry, task = row
+                resultado = entry.to_dict()
+                resultado["task_title"] = task.title
+    return resultado
+
+
+def clear_notifications(workspace_id: int, user_id) -> int:
+    total = 0
+    if user_id:
+        with Session(get_engine()) as sess:
+            total = sess.query(Notification).filter_by(
+                workspace_id=workspace_id, user_id=user_id
+            ).delete(synchronize_session=False)
+            sess.commit()
+    return int(total or 0)
 
 
 def stop_time_entry(task_id: int, workspace_id: int, user_id):
