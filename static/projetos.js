@@ -1166,7 +1166,8 @@ function novaTarefa(defaultColumnId) {
     id: null, isNew: true, defaultColumnId: defaultColumnId,
     title: '', description: '', priority: 'media',
     column_id: defaultColumnId, sprint_id: null,
-    assignee_member_id: null, assignee_team_id: null,
+     assignee_member_id: null, assignee_team_id: null,
+     parent_task_id: null,
     due_date: null, labels: [], checklist: [], links: [], comments: [],
     version: 0,
   };
@@ -1195,6 +1196,15 @@ function fecharTarefa() {
   TASK_EDIT = null;
 }
 
+function novaSubtarefa(parentTaskId) {
+  novaTarefa(null);
+  TASK_EDIT.parent_task_id = parentTaskId;
+  const parent = $('tParent');
+  if (parent) parent.value = String(parentTaskId);
+  const title = $('taskModalTitle');
+  if (title) title.textContent = 'Nova subtarefa';
+}
+
 function renderTaskModal() {
   const t = TASK_EDIT;
   if (!t) return;
@@ -1217,6 +1227,14 @@ function renderTaskModal() {
   }).join(' ') || '<span style="font-size:12px;color:var(--dim);">Nenhuma label no workspace.</span>';
 
   let extras = '';
+  const subtarefas = t.subtasks || [];
+  const subtarefasHtml = subtarefas.map(subtarefa =>
+    '<div class="checklist-item' + (subtarefa.completed_at ? ' done' : '') + '" style="display:flex;align-items:center;gap:8px;">' +
+      '<button type="button" class="task-list-title" data-open-subtask="' + subtarefa.id + '">' + esc(subtarefa.title) + '</button>' +
+      '<span class="task-list-muted">' + esc(subtarefa.completed_at ? 'Concluída' : 'Aberta') + '</span>' +
+    '</div>'
+  ).join('');
+  const progressoSubtarefas = t.subtasks_total ? ' (' + t.subtasks_done + '/' + t.subtasks_total + ')' : '';
   if (!t.isNew) {
     const checklist = (t.checklist || []).map(item =>
       '<div class="checklist-item' + (item.done ? ' done' : '') + '">' +
@@ -1270,6 +1288,11 @@ function renderTaskModal() {
 
     extras =
       '<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px;">' +
+        '<h4 style="margin:0 0 8px;font-size:12.5px;">Subtarefas' + progressoSubtarefas + '</h4>' +
+        (subtarefasHtml || '<div style="font-size:12px;color:var(--dim);">Nenhuma subtarefa.</div>') +
+        '<button class="btn btn-sm" id="btnAddSubtask" style="margin-top:6px;">Adicionar subtarefa</button>' +
+      '</div>' +
+      '<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px;">' +
         '<h4 style="margin:0 0 8px;font-size:12.5px;">Checklist</h4>' +
         checklist +
         '<div style="display:flex;gap:6px;margin-top:6px;">' +
@@ -1310,6 +1333,11 @@ function renderTaskModal() {
     '<option value="' + p + '"' + (p === t.priority ? ' selected' : '') + '>' + PRIORITY_META[p].label + '</option>'
   ).join('');
 
+  const parentOptions = Object.values(TASK_CACHE)
+    .filter(x => x.id !== t.id)
+    .map(x => '<option value="' + x.id + '"' + (x.id === t.parent_task_id ? ' selected' : '') + '>#' + x.id + ' - ' + esc(x.title) + '</option>')
+    .join('');
+
   $('taskBody').innerHTML =
     '<div style="display:flex;flex-direction:column;gap:12px;">' +
       '<label class="field">Título<input id="tTitle" value="' + esc(t.title) + '" maxlength="180" placeholder="Nome da tarefa"></label>' +
@@ -1333,6 +1361,7 @@ function renderTaskModal() {
           '<option value="">Selecione</option>' + timesOpt + '</select></label>' +
         '<label class="field" style="grid-column:1/-1;">Prazo final (Data de término)<input id="tDue" type="date" value="' + esc(t.due_date || '') + '"></label>' +
       '</div>' +
+      '<label class="field">Tarefa pai<select id="tParent"><option value="">Nenhuma (tarefa principal)</option>' + parentOptions + '</select></label>' +
       '<label class="field">Labels<div style="display:flex;gap:10px;flex-wrap:wrap;padding:4px 0;">' + labelsPick + '</div></label>' +
     '</div>' + extras;
 
@@ -1358,6 +1387,8 @@ function renderTaskModal() {
     });
     const addComment = body.querySelector('#btnAddComment');
     if (addComment) addComment.addEventListener('click', adicionarComentario);
+    const addSubtask = body.querySelector('#btnAddSubtask');
+    if (addSubtask) addSubtask.addEventListener('click', () => novaSubtarefa(t.id));
   }
 }
 
@@ -1375,6 +1406,7 @@ function coletarCamposTarefa() {
     assignee_member_id: tipo === 'member' && $('tMember') && $('tMember').value !== '' ? Number($('tMember').value) : null,
     assignee_team_id: tipo === 'team' && $('tTeam') && $('tTeam').value !== '' ? Number($('tTeam').value) : null,
     due_date: toIsoDate($('tDue') ? $('tDue').value : ''),
+    parent_task_id: $('tParent') && $('tParent').value !== '' ? Number($('tParent').value) : null,
     label_ids: labelIds,
     version: t.version || 1,
   };
@@ -1829,17 +1861,11 @@ async function moverTask(taskId, payload) {
 // ─── Eventos e Inicialização ───────────────────────────────────────────────
 
 function alternarSidebar() {
-  const shell = document.querySelector('.app-shell');
   const sidebar = $('appSidebar');
   const backdrop = $('sidebarBackdrop');
-  const mobile = window.matchMedia('(max-width: 768px)').matches;
-  if (shell && sidebar) {
-    if (mobile) {
-      const aberto = sidebar.classList.toggle('open');
-      if (backdrop) backdrop.hidden = !aberto;
-    } else {
-      shell.classList.toggle('sidebar-hidden');
-    }
+  if (sidebar) {
+    const aberto = sidebar.classList.toggle('open');
+    if (backdrop) backdrop.hidden = !aberto;
   }
 }
 
@@ -1898,11 +1924,7 @@ function bindEvents() {
   const btnCollapse = $('btnCollapseSidebar');
   if (btnCollapse) {
     btnCollapse.addEventListener('click', () => {
-      const shell = document.querySelector('.app-shell');
-      if (shell) {
-        shell.classList.toggle('sidebar-collapsed');
-        atualizarIndicadorRolagem();
-      }
+      fecharSidebarMobile();
     });
   }
   const backdrop = $('sidebarBackdrop');
@@ -2221,7 +2243,10 @@ function bindEvents() {
   $('taskBody').addEventListener('click', async e => {
     const btnAddDep = e.target.closest('#btnAddDep');
     const btnDelDep = e.target.closest('[data-del-dep]');
-    if (btnAddDep) {
+    const openSubtask = e.target.closest('[data-open-subtask]');
+    if (openSubtask) {
+      await abrirTarefa(Number(openSubtask.dataset.openSubtask));
+    } else if (btnAddDep) {
       await adicionarDependencia();
     } else if (btnDelDep) {
       await removerDependencia(Number(btnDelDep.dataset.delDep));

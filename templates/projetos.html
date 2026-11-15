@@ -332,6 +332,27 @@
     .main-topbar{padding:10px 12px;}
     .space-team-bar{padding:8px 12px;}
   }
+
+  /* Projetos usa uma navegação contextual em drawer, não uma segunda coluna fixa. */
+  .content-projects{max-width:none;padding:0;}
+  .content-projects .app-shell{height:100vh;gap:0;}
+  .content-projects .main-app{height:100vh;border:0;border-radius:0;}
+  .content-projects .project-sidebar{
+    position:fixed;inset:0 auto 0 240px;width:280px;min-width:280px;
+    background:var(--sidebar-bg);border-right:1px solid var(--line);
+    box-shadow:12px 0 36px rgba(0,0,0,.32);transform:translateX(-110%);
+    transition:transform .2s ease;z-index:20;
+  }
+  .content-projects .project-sidebar.open{transform:translateX(0);}
+  .content-projects .app-shell.sidebar-collapsed .project-sidebar{width:280px;min-width:280px;}
+  .content-projects .app-shell.sidebar-hidden .project-sidebar{display:flex;}
+  .content-projects .main-topbar{padding-left:28px;padding-right:28px;}
+  .content-projects .content-area{padding-left:28px;padding-right:28px;}
+  @media (max-width:768px){
+    .content-projects .project-sidebar{inset:0 auto 0 0;width:280px;min-width:280px;}
+    .content-projects .main-topbar{padding-left:12px;padding-right:12px;}
+    .content-projects .content-area{padding-left:12px;padding-right:12px;}
+  }
 </style>
 {% endblock %}
 {% block content %}

@@ -20,7 +20,7 @@
       <a href="/workspace/{{ workspace.slug }}/upload" {% if active == 'upload' %}aria-current="page" class="active"{% endif %}>Meu comprovante</a>
     </nav>
   </aside>
-  <main class="content">
+  <main class="content{% if active == 'projetos' %} content-projects{% endif %}">
     {% block content %}{% endblock %}
   </main>
 </div>
