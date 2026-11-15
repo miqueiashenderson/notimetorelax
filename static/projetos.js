@@ -63,6 +63,9 @@ let TREE_ZOOM = 1;
 let TIMER_INTERVAL = null;
 let GLOBAL_TIMER = null;
 let GLOBAL_TIMER_INTERVAL = null;
+let NOTIFICATION_POLL_INTERVAL = null;
+let NOTIFICATIONS_INITIALIZED = false;
+const NOTIFICATION_IDS_SEEN = new Set();
 let TASK_EDIT = null;
 let TASK_CACHE = {};
 let draggedTaskId = null;
@@ -620,12 +623,26 @@ function renderNotificacoes() {
   }
 }
 
-async function carregarNotificacoes() {
+async function carregarNotificacoes(mostrarPopup) {
   if (!USER) return;
   const r = await api(base() + '/notifications');
   if (r.ok && Array.isArray(r.data)) {
+    const novas = [];
+    r.data.forEach(item => {
+      if (!NOTIFICATION_IDS_SEEN.has(item.id)) {
+        NOTIFICATION_IDS_SEEN.add(item.id);
+        if (NOTIFICATIONS_INITIALIZED && !item.read) novas.push(item);
+      }
+    });
     NOTIFICATIONS = r.data;
     renderNotificacoes();
+    if (mostrarPopup && novas.length) {
+      const ultima = novas[0];
+      const payload = ultima.payload || {};
+      const mensagem = payload.message || payload.title || 'Você recebeu uma nova notificação.';
+      window.setTimeout(() => toast('🔔 ' + mensagem), 1800);
+    }
+    NOTIFICATIONS_INITIALIZED = true;
   }
 }
 
@@ -2695,7 +2712,10 @@ function init() {
   atualizarFiltrosUI();
   bindEvents();
   carregarFiltrosSalvos();
-  carregarNotificacoes();
+  carregarNotificacoes(false);
+  if (USER) {
+    NOTIFICATION_POLL_INTERVAL = setInterval(() => carregarNotificacoes(true), 15000);
+  }
   if (currentProjectId) {
     carregarProjeto();
   } else {
