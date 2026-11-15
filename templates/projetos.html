@@ -452,7 +452,7 @@
           <span>Sessão ativa</span>
         {% endif %}
       </div>
-      {% if user %}
+      {% if user or debug %}
       <button class="timer-launcher" id="btnGlobalTimer" type="button" title="Abrir cronômetro">⏱ <span id="globalTimerLabel">Cronômetro</span></button>
       {% endif %}
       <div style="display:flex;gap:6px;align-items:center;">
@@ -685,6 +685,14 @@
     <button class="btn btn-sm" id="btnGlobalTimerClose">Fechar</button>
     <button class="btn btn-primary btn-sm" id="btnGlobalTimerStart">Iniciar</button>
     <button class="btn btn-danger btn-sm" id="btnGlobalTimerStop" hidden>Parar</button>
+  </div>
+</div>
+{% elif debug %}
+<div class="timer-popup" id="globalTimerPopup" hidden>
+  <h3>Cronômetro de trabalho</h3>
+  <p style="font-size:12px;color:var(--dim);line-height:1.5;">No modo demo local, entre com uma conta Google para associar o tempo a um usuário.</p>
+  <div class="timer-actions">
+    <button class="btn btn-sm" id="btnGlobalTimerClose">Fechar</button>
   </div>
 </div>
 {% endif %}

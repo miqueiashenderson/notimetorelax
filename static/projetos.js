@@ -708,6 +708,10 @@ async function carregarCronometroGlobal() {
 }
 
 async function iniciarCronometroGlobal() {
+  if (!USER) {
+    toast('Entre com uma conta Google para usar o cronômetro.', true);
+    return;
+  }
   const select = $('globalTimerTask');
   const description = $('globalTimerDescription');
   const taskId = select ? Number(select.value) : 0;
@@ -2639,8 +2643,10 @@ function bindEvents() {
       globalTimerPopup.hidden = true;
       globalTimerButton.classList.remove('active');
     });
-    $('btnGlobalTimerStart').addEventListener('click', iniciarCronometroGlobal);
-    $('btnGlobalTimerStop').addEventListener('click', pararCronometroGlobal);
+    const timerStart = $('btnGlobalTimerStart');
+    const timerStop = $('btnGlobalTimerStop');
+    if (timerStart) timerStart.addEventListener('click', iniciarCronometroGlobal);
+    if (timerStop) timerStop.addEventListener('click', pararCronometroGlobal);
   }
 
   $('taskBody').addEventListener('click', async e => {
