@@ -1197,7 +1197,12 @@ function fecharTarefa() {
 }
 
 function novaSubtarefa(parentTaskId) {
-  novaTarefa(null);
+  const tarefaPai = TASK_CACHE[parentTaskId];
+  let colunaPadrao = null;
+  if (tarefaPai && tarefaPai.column_id) {
+    colunaPadrao = tarefaPai.column_id;
+  }
+  novaTarefa(colunaPadrao);
   TASK_EDIT.parent_task_id = parentTaskId;
   const parent = $('tParent');
   if (parent) parent.value = String(parentTaskId);
