@@ -532,6 +532,30 @@ class TestFiltrosENotificacoes:
         assert marcada.status_code == 200
         assert client.get(f"/api/workspace/{workspace.slug}/notifications").json()[0]["read"] is True
 
+    def test_envia_email_ao_designar_pessoa(self, client, workspace, members, session, monkeypatch):
+        from database import get_or_create_user
+
+        usuario = get_or_create_user("sub-assignee-email", "alice@example.com", "Alice")
+        members[0].user_id = usuario.id
+        session.commit()
+        projeto = _projeto(client, workspace.slug)
+        enviados = []
+
+        def registrar(recipientes, titulo, descricao, projeto_nome, workspace_url):
+            enviados.append((recipientes, titulo, projeto_nome))
+            return True
+
+        monkeypatch.setattr(projects_db, "notify_task_assigned", registrar)
+        resposta = _criar_tarefa(
+            client,
+            workspace.slug,
+            projeto["id"],
+            title="Enviar relatório",
+            assignee_member_id=members[0].id,
+        )
+        assert resposta.status_code == 200
+        assert enviados == [(["alice@example.com"], "Enviar relatório", "Projeto teste")]
+
 
 class TestPermissoes:
     def test_nao_admin_nao_cria_projeto(self, client, workspace, members):

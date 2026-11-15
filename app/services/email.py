@@ -13,6 +13,7 @@ Configuração via variáveis de ambiente:
 import logging
 import os
 import smtplib
+from html import escape
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 
@@ -116,13 +117,13 @@ def notify_new_task(
     if not recipients:
         return False
 
-    subject = f"[NoTimeToRelax] Nova tarefa no setor "{space_name}""
-    desc_html = f"<p>{task_description}</p>" if task_description else ""
+    subject = f"[NoTimeToRelax] Nova tarefa no setor \"{space_name}\""
+    desc_html = f"<p>{escape(task_description)}</p>" if task_description else ""
     body = f"""
         <p>Uma nova tarefa foi adicionada ao setor <strong>{space_name}</strong>:</p>
         <div style="background:#f3f4f6;border-left:4px solid #4f46e5;
                     padding:12px 16px;border-radius:0 8px 8px 0;margin:16px 0">
-          <strong style="font-size:1rem">{task_title}</strong>
+          <strong style="font-size:1rem">{escape(task_title)}</strong>
           {desc_html}
         </div>
         <p>Acesse o sistema para ver detalhes e atribuições.</p>
@@ -141,7 +142,7 @@ def notify_space_member_added(
 ) -> bool:
     """Notifica membro adicionado a um setor."""
     cargo = "Gerente" if is_lead else "Membro"
-    subject = f"[NoTimeToRelax] Você foi adicionado ao setor "{space_name}""
+    subject = f"[NoTimeToRelax] Você foi adicionado ao setor \"{space_name}\""
     body = f"""
         <p>Olá, <strong>{member_name}</strong>!</p>
         <p>Você foi adicionado ao setor <strong>{space_name}</strong>
@@ -151,3 +152,33 @@ def notify_space_member_added(
     html = _html_base(f"Bem-vindo ao setor {space_name}", body, workspace_url)
     text = f"Olá {member_name}, você foi adicionado ao setor {space_name} como {cargo}.\n{workspace_url}"
     return send_email(recipient, subject, html, text)
+
+
+def notify_task_assigned(
+    recipients: list[str],
+    task_title: str,
+    task_description: str = "",
+    project_name: str = "",
+    workspace_url: str = "",
+) -> bool:
+    """Notifica cada responsável quando uma tarefa é atribuída."""
+    resultado = False
+    if recipients:
+        titulo_seguro = escape(task_title)
+        projeto_seguro = escape(project_name)
+        descricao_segura = escape(task_description)
+        contexto = f" no projeto <strong>{projeto_seguro}</strong>" if project_name else ""
+        body = f"""
+            <p>Você recebeu uma nova tarefa{contexto}:</p>
+            <div style="background:#f3f4f6;border-left:4px solid #4f46e5;
+                        padding:12px 16px;border-radius:0 8px 8px 0;margin:16px 0">
+              <strong style="font-size:1rem">{titulo_seguro}</strong>
+              <p>{descricao_segura}</p>
+            </div>
+            <p>Acesse o sistema para acompanhar o trabalho.</p>
+        """
+        subject = f"[NoTimeToRelax] Tarefa atribuída: {task_title}"
+        html = _html_base(f"Tarefa atribuída: {titulo_seguro}", body, workspace_url)
+        text = f"Tarefa atribuída: {task_title}\nProjeto: {project_name}\n\n{task_description}\n{workspace_url}"
+        resultado = send_email(recipients, subject, html, text)
+    return resultado

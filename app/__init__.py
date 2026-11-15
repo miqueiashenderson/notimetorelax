@@ -1,8 +1,18 @@
-"""
-Ponto de exportação da aplicação FastAPI configurada.
-Permite rodar tanto `uvicorn main:app` quanto `uvicorn app:app`.
+"""Exportação tardia da aplicação FastAPI.
+
+O carregamento tardio evita um ciclo quando serviços em ``app.services`` são
+importados pelo módulo ``main`` durante a inicialização.
 """
 
-from main import app
+
+def __getattr__(name):
+    resultado = None
+    if name == "app":
+        from main import app as aplicacao
+        resultado = aplicacao
+    if resultado is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return resultado
+
 
 __all__ = ["app"]

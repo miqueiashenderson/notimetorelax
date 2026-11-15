@@ -13,6 +13,7 @@ from sqlalchemy import Integer, case, func, or_
 from sqlalchemy.orm import Session
 
 from database import CORES, Member, ScheduleEntry, Team, TeamMember, User, get_engine
+from app.services.email import notify_task_assigned
 from markdown_util import plain_summary, render_markdown
 from models_projects import (
     ActivityEvent,
@@ -1392,6 +1393,46 @@ def _notificar_responsavel(sess, workspace_id, tarefa, titulo, tipo):
                 )
 
 
+def _emails_do_responsavel(sess, tarefa) -> list[str]:
+    """Obtém os e-mails dos responsáveis individuais ou da equipe."""
+    emails = []
+    if tarefa.assignee_member_id:
+        email = (
+            sess.query(User.google_email)
+            .join(Member, Member.user_id == User.id)
+            .filter(Member.id == tarefa.assignee_member_id, User.google_email.isnot(None))
+            .scalar()
+        )
+        if email:
+            emails.append(email)
+    elif tarefa.assignee_team_id:
+        rows = (
+            sess.query(User.google_email)
+            .join(Member, Member.user_id == User.id)
+            .join(TeamMember, TeamMember.member_id == Member.id)
+            .filter(
+                TeamMember.team_id == tarefa.assignee_team_id,
+                User.google_email.isnot(None),
+            )
+            .all()
+        )
+        emails = [row[0] for row in rows if row[0]]
+    return list(dict.fromkeys(emails))
+
+
+def _notificar_email_atribuicao(sess, tarefa, workspace_url: str = ""):
+    emails = _emails_do_responsavel(sess, tarefa)
+    if emails:
+        projeto = sess.query(Project).filter_by(id=tarefa.project_id).first()
+        notify_task_assigned(
+            emails,
+            tarefa.title,
+            tarefa.description or "",
+            projeto.name if projeto else "",
+            workspace_url,
+        )
+
+
 def _aplicar_automacoes(sess, workspace_id, tarefa):
     """Motor mínimo: gatilho ``task.created`` com ações declarativas."""
     regras = (
@@ -1486,6 +1527,7 @@ def create_task(project_id: int, workspace_id: int, data: dict, actor_user_id=No
         _notificar_responsavel(sess, workspace_id, tarefa, f"Você recebeu a tarefa “{tarefa.title}”.", "assignment")
         sess.commit()
         sess.refresh(tarefa)
+        _notificar_email_atribuicao(sess, tarefa)
         return _tarefa_por_id(sess, tarefa.id, workspace_id), None
 
 
@@ -1913,6 +1955,7 @@ def update_task(task_id: int, workspace_id: int, data: dict, actor_user_id=None)
             tarefa.parent_task_id = pai.id if pai else None
             alterados["parent_task_id"] = tarefa.parent_task_id
 
+        atribuido_antes = (tarefa.assignee_member_id, tarefa.assignee_team_id)
         if "assignee_member_id" in data or "assignee_team_id" in data:
             membro, time, erro = _validar_responsavel(
                 sess, workspace_id,
@@ -1928,6 +1971,13 @@ def update_task(task_id: int, workspace_id: int, data: dict, actor_user_id=None)
                 sess, workspace_id, tarefa,
                 f"A tarefa “{tarefa.title}” foi atribuída a você.", "assignment",
             )
+            atribuido_depois = (tarefa.assignee_member_id, tarefa.assignee_team_id)
+            if atribuido_depois != atribuido_antes:
+                enviar_email_atribuicao = True
+            else:
+                enviar_email_atribuicao = False
+        else:
+            enviar_email_atribuicao = False
 
         if "archived" in data:
             tarefa.archived_at = _agora() if data.get("archived") else None
@@ -1941,6 +1991,8 @@ def update_task(task_id: int, workspace_id: int, data: dict, actor_user_id=None)
         )
         sess.commit()
         sess.refresh(tarefa)
+        if enviar_email_atribuicao:
+            _notificar_email_atribuicao(sess, tarefa)
         return _tarefa_por_id(sess, tarefa.id, workspace_id), None
 
 
