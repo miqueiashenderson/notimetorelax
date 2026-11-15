@@ -57,6 +57,7 @@ let FILTERS = { search: '', assignee: '', label: '', sprint: '', priority: '' };
 let SAVED_FILTERS = [];
 let NOTIFICATIONS = [];
 let SELECTED_TASK_IDS = new Set();
+let CALENDAR_CURSOR = new Date();
 let TASK_EDIT = null;
 let TASK_CACHE = {};
 let draggedTaskId = null;
@@ -1064,7 +1065,7 @@ function renderBulkOptions() {
   const select = $('bulkStatus');
   if (!select) return;
   const atual = select.value;
-  let html = '<option value="">Status</option>';
+  let html = '<option value="" selected disabled>Escolha um status</option>';
   const colunas = BOARD && BOARD.columns ? BOARD.columns : [];
   html += colunas.map(coluna => '<option value="' + coluna.id + '">' + esc(coluna.name) + '</option>').join('');
   select.innerHTML = html;
@@ -1113,30 +1114,41 @@ async function aplicarEdicaoEmMassa() {
 function renderCalendar() {
   const container = $('calendar');
   if (!container) return;
-  const tarefas = tarefasDaLista().filter(tarefa => tarefa.due_date);
-  tarefas.sort((a, b) => String(a.due_date).localeCompare(String(b.due_date)));
-  if (!tarefas.length) {
-    container.innerHTML = '<div class="calendar-empty">Nenhuma tarefa com prazo nos filtros atuais.</div>';
-  } else {
-    const grupos = {};
-    tarefas.forEach(tarefa => {
-      if (!grupos[tarefa.due_date]) grupos[tarefa.due_date] = [];
-      grupos[tarefa.due_date].push(tarefa);
-    });
-    container.innerHTML = Object.keys(grupos).map(data => {
-      const itens = grupos[data].map(tarefa => {
-        let responsavel = 'Sem responsável';
-        if (tarefa.assignee) responsavel = tarefa.assignee.name;
-        return '<div class="calendar-task">' +
-          '<span class="priority-dot" style="background:' + esc((PRIORITY_META[tarefa.priority] || PRIORITY_META.media).color) + '"></span>' +
-          '<button type="button" class="calendar-task-title" data-open-task="' + tarefa.id + '">' + esc(tarefa.title) + '</button>' +
-          '<span class="task-list-muted">' + esc(responsavel) + '</span>' +
-          (tarefa.overdue ? '<span class="due overdue">Atrasada</span>' : '') +
-        '</div>';
-      }).join('');
-      return '<div class="calendar-day"><div class="calendar-day-head">' + fmtDate(data) + '</div>' + itens + '</div>';
+  const ano = CALENDAR_CURSOR.getFullYear();
+  const mes = CALENDAR_CURSOR.getMonth();
+  const nomeMes = CALENDAR_CURSOR.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+  const monthLabel = $('calendarMonth');
+  if (monthLabel) monthLabel.textContent = nomeMes.charAt(0).toUpperCase() + nomeMes.slice(1);
+  const tarefasPorData = {};
+  tarefasDaLista().filter(tarefa => tarefa.due_date).forEach(tarefa => {
+    if (!tarefasPorData[tarefa.due_date]) tarefasPorData[tarefa.due_date] = [];
+    tarefasPorData[tarefa.due_date].push(tarefa);
+  });
+  const primeiroDia = new Date(ano, mes, 1);
+  const inicio = new Date(ano, mes, 1 - primeiroDia.getDay());
+  let html = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'].map(dia => '<div class="calendar-weekday">' + dia + '</div>').join('');
+  const hoje = new Date();
+  const hojeKey = hoje.getFullYear() + '-' + String(hoje.getMonth() + 1).padStart(2, '0') + '-' + String(hoje.getDate()).padStart(2, '0');
+  for (let indice = 0; indice < 42; indice += 1) {
+    const data = new Date(inicio);
+    data.setDate(inicio.getDate() + indice);
+    const chave = data.getFullYear() + '-' + String(data.getMonth() + 1).padStart(2, '0') + '-' + String(data.getDate()).padStart(2, '0');
+    const fora = data.getMonth() !== mes;
+    const classeHoje = chave === hojeKey ? ' today' : '';
+    const classeFora = fora ? ' outside-month' : '';
+    const tarefas = tarefasPorData[chave] || [];
+    const itens = tarefas.map(tarefa => {
+      const meta = PRIORITY_META[tarefa.priority] || PRIORITY_META.media;
+      return '<div class="calendar-task">' +
+        '<span class="priority-dot" style="background:' + esc(meta.color) + '"></span>' +
+        '<button type="button" class="calendar-task-title" data-open-task="' + tarefa.id + '" title="' + esc(tarefa.title) + '">' + esc(tarefa.title) + '</button>' +
+      '</div>';
     }).join('');
+    html += '<div class="calendar-day' + classeFora + classeHoje + '">' +
+      '<div class="calendar-day-head"><span>' + data.getDate() + '</span><span>' + (tarefas.length || '') + '</span></div>' + itens +
+    '</div>';
   }
+  container.innerHTML = html;
 }
 
 function renderSprints() {
@@ -2341,6 +2353,16 @@ function bindEvents() {
   }
   const calendarNewTask = $('btnCalendarNewTask');
   if (calendarNewTask) calendarNewTask.addEventListener('click', novaTarefaPrimeiraColuna);
+  const calendarPrev = $('btnCalendarPrev');
+  if (calendarPrev) calendarPrev.addEventListener('click', () => {
+    CALENDAR_CURSOR = new Date(CALENDAR_CURSOR.getFullYear(), CALENDAR_CURSOR.getMonth() - 1, 1);
+    renderCalendar();
+  });
+  const calendarNext = $('btnCalendarNext');
+  if (calendarNext) calendarNext.addEventListener('click', () => {
+    CALENDAR_CURSOR = new Date(CALENDAR_CURSOR.getFullYear(), CALENDAR_CURSOR.getMonth() + 1, 1);
+    renderCalendar();
+  });
 
   $('btnNewSprint').addEventListener('click', criarSprint);
   $('sprints').addEventListener('click', e => {
