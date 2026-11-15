@@ -202,6 +202,8 @@
   .tree-svg-node{cursor:pointer;}
   .tree-svg-node rect:first-child{fill:var(--surface-2);stroke:var(--line);stroke-width:1.5;transition:fill .15s,stroke .15s;}
   .tree-svg-node:hover rect:first-child{fill:var(--surface-3);stroke:var(--cyan);}
+  .tree-svg-node.done{opacity:.68;}
+  .tree-svg-node.done .tree-svg-title{text-decoration:line-through;fill:var(--dim);}
   .tree-svg-toggle{fill:var(--cyan);font:700 18px var(--mono);}
   .tree-svg-title{fill:var(--fg);font:600 12px var(--sans);}
   .tree-svg-meta{fill:var(--dim);font:11px var(--mono);}

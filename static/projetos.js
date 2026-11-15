@@ -1179,7 +1179,10 @@ function renderTaskTree() {
         filhos[tarefa.parent_task_id].push(tarefa);
       }
     });
-    const raizes = tarefas.filter(tarefa => !tarefa.parent_task_id || !porId[tarefa.parent_task_id]);
+    const raizes = tarefas.filter(tarefa => (!tarefa.parent_task_id || !porId[tarefa.parent_task_id]) && !tarefa.completed_at);
+    if (!raizes.length) {
+      container.innerHTML = '<div class="empty"><h3>Árvore concluída</h3><p>Todas as tarefas principais deste projeto foram concluídas.</p></div>';
+    } else {
     const nodes = [];
     const edges = [];
     let proximaFolha = 0;
@@ -1234,7 +1237,8 @@ function renderTaskTree() {
         restante = restante.slice(corte).trim();
       }
       linhas.push(restante);
-      svg += '<g class="tree-svg-node" data-open-task="' + tarefa.id + '">' +
+      const estado = tarefa.completed_at ? ' done' : '';
+      svg += '<g class="tree-svg-node' + estado + '" data-open-task="' + tarefa.id + '">' +
         '<rect x="' + node.x + '" y="' + node.y + '" width="240" height="' + altura + '" rx="10"/>' +
         '<rect class="tree-svg-priority" x="' + node.x + '" y="' + node.y + '" width="5" height="' + altura + '" rx="3" style="fill:' + esc(prioridade.color) + '"/>' +
         '<text class="tree-svg-toggle" data-toggle-tree="' + tarefa.id + '" x="' + (node.x + 16) + '" y="' + (node.y + 23) + '">' + esc(indicador) + '</text>' +
@@ -1244,6 +1248,7 @@ function renderTaskTree() {
     });
     svg += '</g></svg>';
     container.innerHTML = '<div class="tree-toolbar"><span>Zoom</span><button class="btn btn-sm" data-tree-action="zoom-out">−</button><button class="btn btn-sm" data-tree-action="zoom-reset">100%</button><button class="btn btn-sm" data-tree-action="zoom-in">+</button><button class="btn btn-sm" data-tree-action="zoom-fit">Ajustar</button></div><div class="tree-svg-viewport">' + svg + '</div>';
+    }
   }
 }
 
