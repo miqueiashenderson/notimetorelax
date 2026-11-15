@@ -1202,8 +1202,8 @@ function renderTaskTree() {
       }
       const indicador = possuiFilhos ? (recolhida ? '+' : '−') : '·';
       const prazo = tarefa.due_date ? fmtDate(tarefa.due_date) : '';
-      return '<div class="tree-item">' +
-        '<div class="tree-node" style="margin-left:' + (nivel * 8) + 'px">' +
+      return '<div class="tree-graph-item">' +
+        '<div class="tree-node">' +
           '<span class="tree-branch">' + (nivel ? '└' : '') + '</span>' +
           '<button type="button" class="tree-toggle" data-toggle-tree="' + tarefa.id + '" aria-label="Expandir ou recolher subtarefas">' + indicador + '</button>' +
           '<span class="priority-dot" style="background:' + esc(prioridade.color) + '"></span>' +
@@ -1212,7 +1212,7 @@ function renderTaskTree() {
         '</div>' + filhosHtml +
       '</div>';
     };
-    container.innerHTML = raizes.map(tarefa => renderNode(tarefa, 0, new Set())).join('');
+    container.innerHTML = '<div class="tree-graph">' + raizes.map(tarefa => renderNode(tarefa, 0, new Set())).join('') + '</div>';
   }
 }
 
