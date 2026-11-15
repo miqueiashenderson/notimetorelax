@@ -59,6 +59,7 @@ let NOTIFICATIONS = [];
 let SELECTED_TASK_IDS = new Set();
 let CALENDAR_CURSOR = new Date();
 const COLLAPSED_TREE_TASKS = new Set();
+let TREE_ZOOM = 1;
 let TASK_EDIT = null;
 let TASK_CACHE = {};
 let draggedTaskId = null;
@@ -1171,48 +1172,78 @@ function renderTaskTree() {
   } else {
     const porId = {};
     const filhos = {};
-    tarefas.forEach(tarefa => {
-      porId[tarefa.id] = tarefa;
-      const pai = tarefa.parent_task_id;
-      if (pai && porId[pai]) {
-        if (!filhos[pai]) filhos[pai] = [];
-        filhos[pai].push(tarefa);
-      }
-    });
+    tarefas.forEach(tarefa => { porId[tarefa.id] = tarefa; });
     tarefas.forEach(tarefa => {
       if (tarefa.parent_task_id && porId[tarefa.parent_task_id]) {
         if (!filhos[tarefa.parent_task_id]) filhos[tarefa.parent_task_id] = [];
-        if (!filhos[tarefa.parent_task_id].includes(tarefa)) {
-          filhos[tarefa.parent_task_id].push(tarefa);
-        }
+        filhos[tarefa.parent_task_id].push(tarefa);
       }
     });
     const raizes = tarefas.filter(tarefa => !tarefa.parent_task_id || !porId[tarefa.parent_task_id]);
-    const renderNode = (tarefa, nivel, ancestrais) => {
+    const nodes = [];
+    const edges = [];
+    let proximaFolha = 0;
+    const largura = 260;
+    const altura = 88;
+    const distanciaVertical = 150;
+
+    function posicionar(tarefa, nivel, ancestrais) {
       const descendentes = filhos[tarefa.id] || [];
-      const possuiFilhos = descendentes.length > 0;
       const recolhida = COLLAPSED_TREE_TASKS.has(tarefa.id);
       const ciclo = ancestrais.has(tarefa.id);
-      const prioridade = PRIORITY_META[tarefa.priority] || PRIORITY_META.media;
-      let filhosHtml = '';
-      if (possuiFilhos && !recolhida && !ciclo) {
-        const novosAncestrais = new Set(ancestrais);
-        novosAncestrais.add(tarefa.id);
-        filhosHtml = '<div class="tree-children">' + descendentes.map(filho => renderNode(filho, nivel + 1, novosAncestrais)).join('') + '</div>';
+      let filhosVisiveis = [];
+      if (!recolhida && !ciclo) filhosVisiveis = descendentes;
+      const novosAncestrais = new Set(ancestrais);
+      novosAncestrais.add(tarefa.id);
+      let x = 0;
+      if (filhosVisiveis.length) {
+        const posicoes = filhosVisiveis.map(filho => posicionar(filho, nivel + 1, novosAncestrais));
+        x = (posicoes[0] + posicoes[posicoes.length - 1]) / 2;
+        posicoes.forEach(posicao => edges.push({ parent: tarefa, childX: posicao, childY: (nivel + 1) * distanciaVertical }));
+      } else {
+        x = proximaFolha * largura;
+        proximaFolha += 1;
       }
-      const indicador = possuiFilhos ? (recolhida ? '+' : '−') : '·';
-      const prazo = tarefa.due_date ? fmtDate(tarefa.due_date) : '';
-      return '<div class="tree-graph-item">' +
-        '<div class="tree-node">' +
-          '<span class="tree-branch">' + (nivel ? '└' : '') + '</span>' +
-          '<button type="button" class="tree-toggle" data-toggle-tree="' + tarefa.id + '" aria-label="Expandir ou recolher subtarefas">' + indicador + '</button>' +
-          '<span class="priority-dot" style="background:' + esc(prioridade.color) + '"></span>' +
-          '<button type="button" class="tree-title" data-open-task="' + tarefa.id + '" title="' + esc(tarefa.title) + '">' + esc(tarefa.title) + '</button>' +
-          '<span class="tree-meta"><span>' + esc(tarefa._columnName || 'Backlog') + '</span>' + (prazo ? '<span>' + esc(prazo) + '</span>' : '') + '</span>' +
-        '</div>' + filhosHtml +
-      '</div>';
+      nodes.push({ tarefa, x, y: nivel * distanciaVertical, hasChildren: descendentes.length > 0, collapsed: recolhida });
+      return x;
+    }
+
+    raizes.forEach(raiz => posicionar(raiz, 0, new Set()));
+    const maxX = Math.max(largura, (proximaFolha + 1) * largura);
+    const maxY = Math.max(altura, (nodes.reduce((maior, node) => Math.max(maior, node.y), 0) + distanciaVertical + altura));
+    const linha = (x1, y1, x2, y2) => {
+      const meio = y1 + ((y2 - y1) / 2);
+      return '<path class="tree-svg-edge" d="M ' + x1 + ' ' + y1 + ' V ' + meio + ' H ' + x2 + ' V ' + y2 + '"/>';
     };
-    container.innerHTML = '<div class="tree-graph">' + raizes.map(tarefa => renderNode(tarefa, 0, new Set())).join('') + '</div>';
+    let svg = '<svg class="tree-svg" width="' + (maxX * TREE_ZOOM) + '" height="' + (maxY * TREE_ZOOM) + '" viewBox="0 0 ' + maxX + ' ' + maxY + '" role="img" aria-label="Árvore hierárquica de tarefas"><g>';
+    edges.forEach(edge => {
+      const parentNode = nodes.find(node => node.tarefa.id === edge.parent.id);
+      if (parentNode) svg += linha(parentNode.x + 120, parentNode.y + altura, edge.childX + 120, edge.childY);
+    });
+    nodes.forEach(node => {
+      const tarefa = node.tarefa;
+      const prioridade = PRIORITY_META[tarefa.priority] || PRIORITY_META.media;
+      const indicador = node.hasChildren ? (node.collapsed ? '+' : '−') : '';
+      const titulo = String(tarefa.title || '');
+      const linhas = [];
+      let restante = titulo;
+      while (restante.length > 28) {
+        let corte = restante.lastIndexOf(' ', 28);
+        if (corte < 1) corte = 28;
+        linhas.push(restante.slice(0, corte));
+        restante = restante.slice(corte).trim();
+      }
+      linhas.push(restante);
+      svg += '<g class="tree-svg-node" data-open-task="' + tarefa.id + '">' +
+        '<rect x="' + node.x + '" y="' + node.y + '" width="240" height="' + altura + '" rx="10"/>' +
+        '<rect class="tree-svg-priority" x="' + node.x + '" y="' + node.y + '" width="5" height="' + altura + '" rx="3" style="fill:' + esc(prioridade.color) + '"/>' +
+        '<text class="tree-svg-toggle" data-toggle-tree="' + tarefa.id + '" x="' + (node.x + 16) + '" y="' + (node.y + 23) + '">' + esc(indicador) + '</text>' +
+        '<text class="tree-svg-title" x="' + (node.x + 32) + '" y="' + (node.y + 25) + '">' + linhas.slice(0, 3).map((texto, indice) => '<tspan x="' + (node.x + 32) + '" dy="' + (indice ? 17 : 0) + '">' + esc(texto) + '</tspan>').join('') + '</text>' +
+        '<text class="tree-svg-meta" x="' + (node.x + 16) + '" y="' + (node.y + 75) + '">' + esc(tarefa._columnName || 'Backlog') + (tarefa.due_date ? ' · ' + esc(fmtDate(tarefa.due_date)) : '') + '</text>' +
+      '</g>';
+    });
+    svg += '</g></svg>';
+    container.innerHTML = '<div class="tree-toolbar"><span>Zoom</span><button class="btn btn-sm" data-tree-action="zoom-out">−</button><button class="btn btn-sm" data-tree-action="zoom-reset">100%</button><button class="btn btn-sm" data-tree-action="zoom-in">+</button><button class="btn btn-sm" data-tree-action="zoom-fit">Ajustar</button></div><div class="tree-svg-viewport">' + svg + '</div>';
   }
 }
 
@@ -2427,12 +2458,21 @@ function bindEvents() {
     taskTree.addEventListener('click', e => {
       const abrir = e.target.closest('[data-open-task]');
       const alternar = e.target.closest('[data-toggle-tree]');
-      if (abrir) abrirTarefa(Number(abrir.dataset.openTask));
-      if (alternar) {
+      const acao = e.target.closest('[data-tree-action]');
+      if (acao) {
+        const tipo = acao.dataset.treeAction;
+        if (tipo === 'zoom-in') TREE_ZOOM = Math.min(1.5, TREE_ZOOM + 0.1);
+        else if (tipo === 'zoom-out') TREE_ZOOM = Math.max(0.5, TREE_ZOOM - 0.1);
+        else if (tipo === 'zoom-reset') TREE_ZOOM = 1;
+        else if (tipo === 'zoom-fit') TREE_ZOOM = 0.72;
+        renderTaskTree();
+      } else if (alternar) {
         const taskId = Number(alternar.dataset.toggleTree);
         if (COLLAPSED_TREE_TASKS.has(taskId)) COLLAPSED_TREE_TASKS.delete(taskId);
         else COLLAPSED_TREE_TASKS.add(taskId);
         renderTaskTree();
+      } else if (abrir) {
+        abrirTarefa(Number(abrir.dataset.openTask));
       }
     });
   }
