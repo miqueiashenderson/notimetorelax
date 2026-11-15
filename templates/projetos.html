@@ -340,7 +340,7 @@
   .content-projects .project-sidebar{
     position:fixed;inset:0 auto 0 240px;width:280px;min-width:280px;
     background:var(--sidebar-bg);border-right:1px solid var(--line);
-    box-shadow:12px 0 36px rgba(0,0,0,.32);transform:translateX(-110%);
+    box-shadow:12px 0 36px rgba(0,0,0,.32);transform:translateX(calc(-100% - 240px));
     transition:transform .2s ease;z-index:20;
   }
   .content-projects .project-sidebar.open{transform:translateX(0);}
