@@ -221,6 +221,27 @@ class TestTarefas:
         assert resp.status_code == 409
         assert resp.json()["conflict"] is True
 
+    def test_subtarefa_aparece_no_detalhe_e_nao_permite_ciclo(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        pai = _criar_tarefa(client, workspace.slug, projeto["id"], title="Tarefa principal").json()
+        filha = _criar_tarefa(
+            client, workspace.slug, projeto["id"], title="Subtarefa", parent_task_id=pai["id"]
+        ).json()
+        assert filha["parent_task_id"] == pai["id"]
+
+        detalhe = client.get(
+            f"/api/workspace/{workspace.slug}/tasks/{pai['id']}"
+        ).json()
+        assert detalhe["subtasks_total"] == 1
+        assert detalhe["subtasks"][0]["id"] == filha["id"]
+
+        ciclo = client.patch(
+            f"/api/workspace/{workspace.slug}/tasks/{pai['id']}",
+            json={"parent_task_id": filha["id"], "version": pai["version"]},
+        )
+        assert ciclo.status_code == 400
+        assert "ciclo" in ciclo.json()["erro"]
+
     def test_apaga_tarefa_limpa_vinculo_da_escala(
         self, client, workspace, members, session
     ):

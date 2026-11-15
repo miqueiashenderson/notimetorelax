@@ -197,6 +197,11 @@ class Task(Base):
         Index("ix_tasks_assignee_team", "assignee_team_id"),
         Index("ix_tasks_due_date", "due_date"),
         Index("ix_tasks_completed_at", "completed_at"),
+        Index("ix_tasks_parent", "parent_task_id"),
+        CheckConstraint(
+            "parent_task_id IS NULL OR parent_task_id <> id",
+            name="ck_tasks_parent_not_self",
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -209,6 +214,9 @@ class Task(Base):
     )
     sprint_id: Mapped[int] = mapped_column(
         ForeignKey("sprints.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    parent_task_id: Mapped[int] = mapped_column(
+        ForeignKey("tasks.id", ondelete="SET NULL"), nullable=True, index=True
     )
     title: Mapped[str] = mapped_column(nullable=False)
     description: Mapped[str] = mapped_column(default="")
@@ -238,6 +246,7 @@ class Task(Base):
             "project_id": self.project_id,
             "column_id": self.column_id,
             "sprint_id": self.sprint_id,
+            "parent_task_id": self.parent_task_id,
             "title": self.title,
             "description": self.description,
             "priority": self.priority,

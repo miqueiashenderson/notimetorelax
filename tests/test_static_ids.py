@@ -11,7 +11,7 @@ def test_projetos_js_ids_exist_in_template():
     refs = set(re.findall(r"\$\('([^']+)'\)", js))
     dinamicos = {"tTitle", "tDescription", "newCheck", "newComment", "newLinkTitle",
                  "newLinkUrl", "tAssigneeType", "tColumn", "tDue", "tMember",
-                 "tPriority", "tSprint", "tTeam", "wrapMember", "wrapTeam", "spaceIcon",
-                 "btnCreateFirstProject", "newDepTask"}
+                     "tPriority", "tSprint", "tTeam", "wrapMember", "wrapTeam", "spaceIcon",
+                     "btnCreateFirstProject", "newDepTask", "tParent"}
     faltando = sorted(refs - ids - dinamicos)
     assert not faltando, f"IDs referenciados em projetos.js ausentes no template: {faltando}"

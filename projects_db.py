@@ -1310,6 +1310,40 @@ def _validar_sprint(sess, project_id, sprint_id):
     return sprint if sprint else False
 
 
+def _validar_tarefa_pai(sess, project_id: int, task_id, parent_task_id):
+    """Valida a tarefa pai e impede referências cíclicas."""
+    resultado = None
+    if parent_task_id is not None:
+        if not isinstance(parent_task_id, int):
+            resultado = False
+        elif task_id is not None and parent_task_id == task_id:
+            resultado = False
+        else:
+            pai = sess.query(Task).filter_by(
+                id=parent_task_id, project_id=project_id
+            ).first()
+            if not pai:
+                resultado = False
+            else:
+                resultado = pai
+                visitados = {parent_task_id}
+                atual = pai
+                while (
+                    resultado is not False
+                    and atual.parent_task_id is not None
+                    and atual.parent_task_id not in visitados
+                ):
+                    visitados.add(atual.parent_task_id)
+                    atual = sess.query(Task).filter_by(
+                        id=atual.parent_task_id, project_id=project_id
+                    ).first()
+                    if not atual:
+                        resultado = False
+                    elif task_id is not None and atual.id == task_id:
+                        resultado = False
+    return resultado
+
+
 def _validar_responsavel(sess, workspace_id, member_id, team_id):
     """Retorna (membro, time, erro). No máximo um dos dois é aceito."""
     if member_id is not None and team_id is not None:
@@ -1404,6 +1438,10 @@ def create_task(project_id: int, workspace_id: int, data: dict, actor_user_id=No
         sprint = _validar_sprint(sess, project_id, data.get("sprint_id"))
         if sprint is False:
             return None, "Sprint inválida."
+        parent_task_id = data.get("parent_task_id")
+        pai = _validar_tarefa_pai(sess, project_id, None, parent_task_id)
+        if pai is False:
+            return None, "Tarefa pai inválida."
         membro, time, erro = _validar_responsavel(
             sess, workspace_id, data.get("assignee_member_id"), data.get("assignee_team_id")
         )
@@ -1425,6 +1463,7 @@ def create_task(project_id: int, workspace_id: int, data: dict, actor_user_id=No
             project_id=project_id,
             column_id=coluna.id if coluna else None,
             sprint_id=sprint.id if sprint else None,
+            parent_task_id=pai.id if pai else None,
             title=titulo,
             description=_texto_longo(data.get("description")),
             priority=prioridade,
@@ -1538,6 +1577,16 @@ def get_task_detail(task_id: int, workspace_id: int):
         )
         dados["blocked_by"] = [{"id": r[0], "title": r[1]} for r in bloqueada_por]
         dados["blocks"] = [{"id": r[0], "title": r[1]} for r in bloqueia]
+        subtarefas = (
+            sess.query(Task)
+            .filter_by(parent_task_id=task_id, project_id=tarefa.project_id)
+            .order_by(Task.position, Task.id)
+            .all()
+        )
+        subtarefa_payloads = tarefas_payload(sess, subtarefas, membros, times, labels)
+        dados["subtasks"] = subtarefa_payloads
+        dados["subtasks_total"] = len(subtarefas)
+        dados["subtasks_done"] = sum(1 for item in subtarefas if item.completed_at)
         dados["schedule_entries"] = []
         for entrada in (
             sess.query(ScheduleEntry)
@@ -1854,6 +1903,15 @@ def update_task(task_id: int, workspace_id: int, data: dict, actor_user_id=None)
                 return None, "Sprint inválida."
             tarefa.sprint_id = sprint.id if sprint else None
             alterados["sprint_id"] = tarefa.sprint_id
+
+        if "parent_task_id" in data:
+            pai = _validar_tarefa_pai(
+                sess, tarefa.project_id, tarefa.id, data.get("parent_task_id")
+            )
+            if pai is False:
+                return None, "Tarefa pai inválida ou criaria um ciclo."
+            tarefa.parent_task_id = pai.id if pai else None
+            alterados["parent_task_id"] = tarefa.parent_task_id
 
         if "assignee_member_id" in data or "assignee_team_id" in data:
             membro, time, erro = _validar_responsavel(
