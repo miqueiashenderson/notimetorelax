@@ -180,6 +180,16 @@
   .calendar-task-title{display:-webkit-box;flex:1;min-width:0;overflow:hidden;border:0;background:transparent;color:var(--fg);font:600 11px/1.3 var(--sans);text-align:left;white-space:normal;text-overflow:ellipsis;-webkit-box-orient:vertical;-webkit-line-clamp:2;cursor:pointer;padding:0;}
   .calendar-task-title:hover{color:var(--cyan);}
   .calendar-empty{padding:32px;text-align:center;color:var(--dim);border:1px dashed var(--line);border-radius:8px;}
+  .task-tree{display:flex;flex-direction:column;gap:2px;background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:10px;overflow:auto;}
+  .tree-node{display:flex;align-items:center;gap:8px;min-height:42px;padding:7px 10px;border-radius:6px;background:var(--surface-2);border:1px solid transparent;}
+  .tree-node:hover{border-color:var(--line);background:var(--surface-3);}
+  .tree-branch{color:var(--dim);font:12px var(--mono);width:18px;text-align:center;flex:none;}
+  .tree-toggle{width:24px;min-width:24px;min-height:28px;padding:0;background:none;border:0;color:var(--dim);cursor:pointer;font:12px var(--mono);}
+  .tree-toggle:hover{color:var(--cyan);}
+  .tree-title{min-width:0;flex:1;background:none;border:0;padding:0;color:var(--fg);text-align:left;font:600 12.5px var(--sans);cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .tree-title:hover{color:var(--cyan);}
+  .tree-meta{display:flex;align-items:center;gap:6px;flex:none;color:var(--dim);font:11px var(--mono);}
+  .tree-children{display:flex;flex-direction:column;gap:2px;margin-left:20px;padding-left:14px;border-left:1px solid var(--line);}
   @media (max-width:900px){.calendar-list{grid-template-columns:repeat(7,minmax(110px,1fr));}.calendar-day{min-height:110px;}}
   @media (min-width:1200px){
     #btnToggleFilters{display:none;}
@@ -463,6 +473,7 @@
       <div class="tabs" role="tablist">
         <button class="tab active" data-view="board" role="tab">Board</button>
         <button class="tab" data-view="list" role="tab">Lista</button>
+        <button class="tab" data-view="tree" role="tab">Árvore</button>
         <button class="tab" data-view="calendar" role="tab">Calendário</button>
         <button class="tab" data-view="backlog" role="tab">Backlog</button>
         <button class="tab" data-view="sprints" role="tab">Sprints</button>
@@ -566,6 +577,17 @@
           <button class="btn btn-sm btn-ghost" id="btnClearBulk">Limpar seleção</button>
         </div>
         <div id="taskList" class="task-list"></div>
+      </section>
+
+      <section id="view-tree" hidden>
+        <div class="view-head">
+          <div>
+            <h2>Árvore de tarefas</h2>
+            <p class="view-sub">Visualize a hierarquia entre tarefas principais e subtarefas.</p>
+          </div>
+          <button class="btn btn-primary btn-sm" id="btnTreeNewTask">+ Nova tarefa</button>
+        </div>
+        <div id="taskTree" class="task-tree"></div>
       </section>
 
       <section id="view-calendar" hidden>

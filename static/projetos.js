@@ -58,6 +58,7 @@ let SAVED_FILTERS = [];
 let NOTIFICATIONS = [];
 let SELECTED_TASK_IDS = new Set();
 let CALENDAR_CURSOR = new Date();
+const COLLAPSED_TREE_TASKS = new Set();
 let TASK_EDIT = null;
 let TASK_CACHE = {};
 let draggedTaskId = null;
@@ -655,6 +656,7 @@ function montarQueryFiltros() {
 function renderVisaoAtual() {
   if (VIEW === 'board') renderBoard();
   else if (VIEW === 'list') renderTaskList();
+  else if (VIEW === 'tree') renderTaskTree();
   else if (VIEW === 'calendar') renderCalendar();
   else if (VIEW === 'backlog') renderBacklog();
   else if (VIEW === 'sprints') renderSprints();
@@ -750,7 +752,7 @@ function switchView(view) {
     tab.classList.toggle('active', ativo);
     tab.setAttribute('aria-selected', ativo ? 'true' : 'false');
   });
-  ['board', 'list', 'calendar', 'backlog', 'sprints', 'metrics', 'activity'].forEach(v => {
+  ['board', 'list', 'tree', 'calendar', 'backlog', 'sprints', 'metrics', 'activity'].forEach(v => {
     const el = $('view-' + v);
     if (el) el.hidden = (v !== view);
   });
@@ -1158,6 +1160,60 @@ function renderCalendar() {
     '</div>';
   }
   container.innerHTML = html;
+}
+
+function renderTaskTree() {
+  const container = $('taskTree');
+  if (!container) return;
+  const tarefas = tarefasDaLista();
+  if (!tarefas.length) {
+    container.innerHTML = '<div class="empty"><h3>Nenhuma tarefa encontrada</h3><p>Crie tarefas ou ajuste os filtros atuais.</p></div>';
+  } else {
+    const porId = {};
+    const filhos = {};
+    tarefas.forEach(tarefa => {
+      porId[tarefa.id] = tarefa;
+      const pai = tarefa.parent_task_id;
+      if (pai && porId[pai]) {
+        if (!filhos[pai]) filhos[pai] = [];
+        filhos[pai].push(tarefa);
+      }
+    });
+    tarefas.forEach(tarefa => {
+      if (tarefa.parent_task_id && porId[tarefa.parent_task_id]) {
+        if (!filhos[tarefa.parent_task_id]) filhos[tarefa.parent_task_id] = [];
+        if (!filhos[tarefa.parent_task_id].includes(tarefa)) {
+          filhos[tarefa.parent_task_id].push(tarefa);
+        }
+      }
+    });
+    const raizes = tarefas.filter(tarefa => !tarefa.parent_task_id || !porId[tarefa.parent_task_id]);
+    const renderNode = (tarefa, nivel, ancestrais) => {
+      const descendentes = filhos[tarefa.id] || [];
+      const possuiFilhos = descendentes.length > 0;
+      const recolhida = COLLAPSED_TREE_TASKS.has(tarefa.id);
+      const ciclo = ancestrais.has(tarefa.id);
+      const prioridade = PRIORITY_META[tarefa.priority] || PRIORITY_META.media;
+      let filhosHtml = '';
+      if (possuiFilhos && !recolhida && !ciclo) {
+        const novosAncestrais = new Set(ancestrais);
+        novosAncestrais.add(tarefa.id);
+        filhosHtml = '<div class="tree-children">' + descendentes.map(filho => renderNode(filho, nivel + 1, novosAncestrais)).join('') + '</div>';
+      }
+      const indicador = possuiFilhos ? (recolhida ? '+' : '−') : '·';
+      const prazo = tarefa.due_date ? fmtDate(tarefa.due_date) : '';
+      return '<div class="tree-item">' +
+        '<div class="tree-node" style="margin-left:' + (nivel * 8) + 'px">' +
+          '<span class="tree-branch">' + (nivel ? '└' : '') + '</span>' +
+          '<button type="button" class="tree-toggle" data-toggle-tree="' + tarefa.id + '" aria-label="Expandir ou recolher subtarefas">' + indicador + '</button>' +
+          '<span class="priority-dot" style="background:' + esc(prioridade.color) + '"></span>' +
+          '<button type="button" class="tree-title" data-open-task="' + tarefa.id + '" title="' + esc(tarefa.title) + '">' + esc(tarefa.title) + '</button>' +
+          '<span class="tree-meta"><span>' + esc(tarefa._columnName || 'Backlog') + '</span>' + (prazo ? '<span>' + esc(prazo) + '</span>' : '') + '</span>' +
+        '</div>' + filhosHtml +
+      '</div>';
+    };
+    container.innerHTML = raizes.map(tarefa => renderNode(tarefa, 0, new Set())).join('');
+  }
 }
 
 function renderSprints() {
@@ -2364,6 +2420,22 @@ function bindEvents() {
   }
   const calendarNewTask = $('btnCalendarNewTask');
   if (calendarNewTask) calendarNewTask.addEventListener('click', novaTarefaPrimeiraColuna);
+  const treeNewTask = $('btnTreeNewTask');
+  if (treeNewTask) treeNewTask.addEventListener('click', novaTarefaPrimeiraColuna);
+  const taskTree = $('taskTree');
+  if (taskTree) {
+    taskTree.addEventListener('click', e => {
+      const abrir = e.target.closest('[data-open-task]');
+      const alternar = e.target.closest('[data-toggle-tree]');
+      if (abrir) abrirTarefa(Number(abrir.dataset.openTask));
+      if (alternar) {
+        const taskId = Number(alternar.dataset.toggleTree);
+        if (COLLAPSED_TREE_TASKS.has(taskId)) COLLAPSED_TREE_TASKS.delete(taskId);
+        else COLLAPSED_TREE_TASKS.add(taskId);
+        renderTaskTree();
+      }
+    });
+  }
   const calendarPrev = $('btnCalendarPrev');
   if (calendarPrev) calendarPrev.addEventListener('click', () => {
     CALENDAR_CURSOR = new Date(CALENDAR_CURSOR.getFullYear(), CALENDAR_CURSOR.getMonth() - 1, 1);
