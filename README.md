@@ -62,10 +62,23 @@ Configure um arquivo `.env` na raiz do projeto para desenvolvimento local ou def
 | `GOOGLE_CLIENT_ID` | Sim para auth | `xxx.apps.googleusercontent.com` | OAuth 2.0 Client ID do Google Cloud Console. |
 | `GOOGLE_CLIENT_SECRET` | Sim para auth | `GOCSPX-xxx` | OAuth 2.0 Client Secret do Google Cloud Console. |
 | `GOOGLE_REDIRECT_URI` | Opcional | `https://seu-dominio.vercel.app/auth/google/callback` | Necessário se a aplicação estiver atrás de proxy reverso/CDN com terminação SSL externa. |
+| `SMTP_HOST` | Opcional | `smtp.gmail.com` | Servidor SMTP para envio de avisos de atribuição de tarefas. |
+| `SMTP_PORT` | Opcional | `587` | Porta SMTP com STARTTLS. |
+| `SMTP_USER` | Opcional | `noreply@dominio.com` | Usuário da conta remetente. |
+| `SMTP_PASSWORD` | Opcional | Senha de app | Senha SMTP ou App Password; nunca use a senha pessoal do Google. |
+| `EMAIL_FROM` | Opcional | Igual a `SMTP_USER` | Endereço exibido como remetente. |
 
 ## Login Google
 
 Quando as credenciais Google estão configuradas, o sistema exige login com conta Google para criar ou gerenciar workspaces e vincular integrantes. Os horários de aula extraídos do SIGAA são vinculados ao perfil do usuário, permitindo registrar compromissos extras e sincronizar disponibilidade entre diferentes equipes.
+
+### E-mails de atribuição
+
+Quando uma tarefa é atribuída a uma pessoa ou equipe, o sistema procura os
+`google_email` dos integrantes vinculados e envia um aviso para cada endereço.
+Para habilitar o envio, configure `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER` e
+`SMTP_PASSWORD`. No Gmail, use uma App Password com autenticação em duas
+etapas; o login Google do usuário não é utilizado como senha SMTP.
 
 ## Escala de Trabalho por Equipes
 

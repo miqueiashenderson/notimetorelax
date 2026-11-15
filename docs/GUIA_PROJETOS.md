@@ -279,6 +279,27 @@ são:
 
 Clique na notificação para marcá-la como lida e abrir a tarefa relacionada.
 
+### E-mail ao designar responsável
+
+**Estado:** disponível no backend e disparado automaticamente.
+
+Ao designar uma pessoa, o e-mail Google vinculado ao membro recebe um aviso.
+Ao designar uma equipe, cada integrante da equipe que possui conta Google
+vinculada recebe o aviso.
+
+Para habilitar o envio real, configure no ambiente:
+
+```text
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USER=remetente@dominio.com
+SMTP_PASSWORD=senha_de_app
+EMAIL_FROM=remetente@dominio.com
+```
+
+Sem SMTP configurado, o sistema registra a tentativa no log e continua criando
+a tarefa normalmente. A atribuição não depende do envio do e-mail.
+
 ## Integração com a escala
 
 ### Vincular tarefa a bloco da escala
@@ -317,7 +338,6 @@ Estas ferramentas foram identificadas como próximas melhorias:
 - calendário de tarefas;
 - edição em massa;
 - anexos de arquivos;
-- controle de tempo;
 - subtarefas com ordenação específica no board;
 - permissões individuais por projeto;
 - templates de projeto;
@@ -325,6 +345,9 @@ Estas ferramentas foram identificadas como próximas melhorias:
 - regras de automação configuráveis pela interface;
 - dashboard consolidado de equipe;
 - caixa de entrada de tarefas.
+
+O controle de tempo já está disponível no painel da tarefa, com cronômetro por
+usuário e histórico dos lançamentos.
 
 ## Fluxo recomendado para a equipe
 
