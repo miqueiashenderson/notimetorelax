@@ -32,6 +32,7 @@ from models_projects import (
     TaskDependency,
     TaskLabel,
     TaskLink,
+    TimeEntry,
     Watcher,
 )
 
@@ -181,7 +182,7 @@ def delete_workspace_data(workspace_id: int, sess=None):
             .all()
         ]
     if tarefa_ids:
-        for modelo in (Comment, TaskLink, ChecklistItem, TaskLabel, Watcher):
+        for modelo in (Comment, TaskLink, ChecklistItem, TaskLabel, Watcher, TimeEntry):
             sess.query(modelo).filter(modelo.task_id.in_(tarefa_ids)).delete(
                 synchronize_session=False
             )
@@ -1646,6 +1647,7 @@ def get_task_detail(task_id: int, workspace_id: int):
                 "status": entrada.status,
                 "text": entrada.task,
             })
+        dados["time_entries"] = list_time_entries(task_id, workspace_id)
         dados["activity"] = list_activity(
             workspace_id, project_id=tarefa.project_id, limit=30, task_id=task_id,
             _sess=sess,
@@ -2080,7 +2082,7 @@ def delete_task(task_id: int, workspace_id: int, actor_user_id=None):
         )
         if not tarefa:
             return False
-        for modelo in (Comment, TaskLink, ChecklistItem, TaskLabel, Watcher):
+        for modelo in (Comment, TaskLink, ChecklistItem, TaskLabel, Watcher, TimeEntry):
             sess.query(modelo).filter(modelo.task_id == task_id).delete(
                 synchronize_session=False
             )
@@ -3066,3 +3068,88 @@ def delete_saved_filter(filter_id: int, workspace_id: int, user_id) -> bool:
                 sess.commit()
                 resultado = True
     return resultado
+
+
+def _tarefa_com_usuario(sess, task_id: int, workspace_id: int):
+    return (
+        sess.query(Task)
+        .join(Project, Task.project_id == Project.id)
+        .filter(Task.id == task_id, Project.workspace_id == workspace_id)
+        .first()
+    )
+
+
+def list_time_entries(task_id: int, workspace_id: int):
+    with Session(get_engine()) as sess:
+        tarefa = _tarefa_com_usuario(sess, task_id, workspace_id)
+        resultado = []
+        if tarefa:
+            rows = (
+                sess.query(TimeEntry, User)
+                .join(User, User.id == TimeEntry.user_id)
+                .filter(TimeEntry.task_id == task_id)
+                .order_by(TimeEntry.started_at.desc(), TimeEntry.id.desc())
+                .all()
+            )
+            for entry, user in rows:
+                dados = entry.to_dict()
+                dados["user_name"] = user.google_name or user.google_email
+                dados["user_email"] = user.google_email
+                resultado.append(dados)
+        return resultado
+
+
+def start_time_entry(task_id: int, workspace_id: int, user_id, description: str = ""):
+    resultado = None
+    erro = None
+    if not user_id:
+        erro = "Faça login com Google para registrar tempo."
+    else:
+        with Session(get_engine()) as sess:
+            tarefa = _tarefa_com_usuario(sess, task_id, workspace_id)
+            if not tarefa:
+                erro = "Tarefa não encontrada."
+            else:
+                ativo = sess.query(TimeEntry).filter_by(
+                    task_id=task_id, user_id=user_id, ended_at=None
+                ).first()
+                if ativo:
+                    erro = "Você já tem um cronômetro ativo nesta tarefa."
+                else:
+                    entry = TimeEntry(
+                        task_id=task_id,
+                        user_id=user_id,
+                        description=_texto(description, 300),
+                    )
+                    sess.add(entry)
+                    sess.commit()
+                    sess.refresh(entry)
+                    resultado = entry.to_dict()
+    return resultado, erro
+
+
+def stop_time_entry(task_id: int, workspace_id: int, user_id):
+    resultado = None
+    erro = None
+    if not user_id:
+        erro = "Faça login com Google para registrar tempo."
+    else:
+        with Session(get_engine()) as sess:
+            tarefa = _tarefa_com_usuario(sess, task_id, workspace_id)
+            entry = sess.query(TimeEntry).filter_by(
+                task_id=task_id, user_id=user_id, ended_at=None
+            ).first()
+            if not tarefa:
+                erro = "Tarefa não encontrada."
+            elif not entry:
+                erro = "Não há cronômetro ativo nesta tarefa."
+            else:
+                ended_at = _agora()
+                inicio = datetime.fromisoformat(entry.started_at)
+                fim = datetime.fromisoformat(ended_at)
+                entry.ended_at = ended_at
+                entry.duration_seconds = max(0, int((fim - inicio).total_seconds()))
+                sess.commit()
+                sess.refresh(entry)
+                resultado = entry.to_dict()
+    return resultado, erro

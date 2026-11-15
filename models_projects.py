@@ -490,3 +490,35 @@ class SavedFilter(Base):
     name: Mapped[str] = mapped_column(nullable=False)
     query: Mapped[str] = mapped_column(default="{}")
     created_at: Mapped[str] = mapped_column(default=_agora)
+
+
+class TimeEntry(Base):
+    """Registro de tempo trabalhado por usuário em uma tarefa."""
+    __tablename__ = "time_entries"
+    __table_args__ = (
+        Index("ix_time_entries_task_started", "task_id", "started_at"),
+        Index("ix_time_entries_user_started", "user_id", "started_at"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_id: Mapped[int] = mapped_column(
+        ForeignKey("tasks.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    started_at: Mapped[str] = mapped_column(default=_agora)
+    ended_at: Mapped[str] = mapped_column(nullable=True)
+    duration_seconds: Mapped[int] = mapped_column(default=0)
+    description: Mapped[str] = mapped_column(default="")
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "task_id": self.task_id,
+            "user_id": self.user_id,
+            "started_at": self.started_at,
+            "ended_at": self.ended_at,
+            "duration_seconds": self.duration_seconds,
+            "description": self.description,
+        }

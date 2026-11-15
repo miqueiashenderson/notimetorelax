@@ -1324,6 +1324,24 @@ function renderTaskModal() {
     '</div>'
   ).join('');
   const progressoSubtarefas = t.subtasks_total ? ' (' + t.subtasks_done + '/' + t.subtasks_total + ')' : '';
+  const registrosTempo = t.time_entries || [];
+  const meuCronometro = USER ? registrosTempo.find(item => item.user_id === USER.id && !item.ended_at) : null;
+  const tempoTotal = registrosTempo.reduce((total, item) => total + Number(item.duration_seconds || 0), 0);
+  const formatarTempo = segundos => {
+    const minutos = Math.floor(segundos / 60);
+    const horas = Math.floor(minutos / 60);
+    const minutosRestantes = minutos % 60;
+    if (horas) return horas + 'h ' + minutosRestantes + 'min';
+    return minutos + 'min';
+  };
+  const tempoHtml =
+    '<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px;">' +
+      '<h4 style="margin:0 0 8px;font-size:12.5px;">Tempo trabalhado · ' + formatarTempo(tempoTotal) + '</h4>' +
+      (meuCronometro ? '<button class="btn btn-sm btn-danger" id="btnStopTimer">Parar cronômetro</button>' : '<button class="btn btn-sm" id="btnStartTimer">Iniciar cronômetro</button>') +
+      '<div style="margin-top:8px;display:flex;flex-direction:column;gap:4px;">' +
+        registrosTempo.slice(0, 5).map(item => '<span class="task-list-muted">' + esc(item.user_name || 'Usuário') + ' · ' + formatarTempo(Number(item.duration_seconds || 0)) + (item.ended_at ? '' : ' · ativo') + '</span>').join('') +
+      '</div>' +
+    '</div>';
   if (!t.isNew) {
     const checklist = (t.checklist || []).map(item =>
       '<div class="checklist-item' + (item.done ? ' done' : '') + '">' +
@@ -1373,7 +1391,7 @@ function renderTaskModal() {
             '</select>' +
             '<button class="btn btn-sm" id="btnAddDep">Bloquear</button>' +
           '</div>' : '') +
-      '</div>';
+      '</div>' + tempoHtml;
 
     extras =
       '<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px;">' +
@@ -1478,7 +1496,25 @@ function renderTaskModal() {
     if (addComment) addComment.addEventListener('click', adicionarComentario);
     const addSubtask = body.querySelector('#btnAddSubtask');
     if (addSubtask) addSubtask.addEventListener('click', () => novaSubtarefa(t.id));
+    const startTimer = body.querySelector('#btnStartTimer');
+    if (startTimer) startTimer.addEventListener('click', iniciarCronometro);
+    const stopTimer = body.querySelector('#btnStopTimer');
+    if (stopTimer) stopTimer.addEventListener('click', pararCronometro);
   }
+}
+
+async function iniciarCronometro() {
+  const r = await api(base() + '/tasks/' + TASK_EDIT.id + '/time/start', {
+    method: 'POST', headers: JSONHDR, body: JSON.stringify({}),
+  });
+  if (!r.ok) toast((r.data && r.data.erro) || 'Não foi possível iniciar o cronômetro.', true);
+  else await recarregarTarefaAtual();
+}
+
+async function pararCronometro() {
+  const r = await api(base() + '/tasks/' + TASK_EDIT.id + '/time/stop', { method: 'POST' });
+  if (!r.ok) toast((r.data && r.data.erro) || 'Não foi possível parar o cronômetro.', true);
+  else await recarregarTarefaAtual();
 }
 
 function coletarCamposTarefa() {

@@ -2462,6 +2462,52 @@ async def api_unlink_task_schedule(request: Request, slug: str, task_id: int, en
     return JSONResponse({"ok": True})
 
 
+@app.get("/api/workspace/{slug}/tasks/{task_id}/time")
+async def api_list_task_time(request: Request, slug: str, task_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    resposta = err
+    if not resposta:
+        resposta = JSONResponse(projects_db.list_time_entries(task_id, ws.id))
+    return resposta
+
+
+@app.post("/api/workspace/{slug}/tasks/{task_id}/time/start")
+async def api_start_task_time(request: Request, slug: str, task_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    resposta = err
+    if not resposta:
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        entry, erro = projects_db.start_time_entry(
+            task_id,
+            ws.id,
+            _current_user_id(request),
+            body.get("description", ""),
+        )
+        if erro:
+            resposta = JSONResponse({"erro": erro}, status_code=400)
+        else:
+            resposta = JSONResponse(entry)
+    return resposta
+
+
+@app.post("/api/workspace/{slug}/tasks/{task_id}/time/stop")
+async def api_stop_task_time(request: Request, slug: str, task_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    resposta = err
+    if not resposta:
+        entry, erro = projects_db.stop_time_entry(
+            task_id, ws.id, _current_user_id(request)
+        )
+        if erro:
+            resposta = JSONResponse({"erro": erro}, status_code=400)
+        else:
+            resposta = JSONResponse(entry)
+    return resposta
+
+
 # ─── Notificações, automações e filtros salvos ──────────────────────────────
 
 

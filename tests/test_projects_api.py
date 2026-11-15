@@ -267,6 +267,32 @@ class TestTarefas:
             assert atual["priority"] == "alta"
             assert atual["column_id"] == colunas[1]["id"]
 
+    def test_inicia_lista_e_para_tempo_da_tarefa(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        usuario = _login(client, "sub-time", "time@example.com", "Tempo")
+        tarefa = _criar_tarefa(client, workspace.slug, projeto["id"], title="Cronometrar").json()
+        inicio = client.post(
+            f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}/time/start",
+            json={"description": "Implementação"},
+        )
+        assert inicio.status_code == 200
+        assert inicio.json()["user_id"] == usuario.id
+        duplicado = client.post(
+            f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}/time/start",
+            json={},
+        )
+        assert duplicado.status_code == 400
+        fim = client.post(
+            f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}/time/stop"
+        )
+        assert fim.status_code == 200
+        assert fim.json()["ended_at"]
+        registros = client.get(
+            f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}/time"
+        )
+        assert registros.status_code == 200
+        assert registros.json()[0]["description"] == "Implementação"
+
     def test_apaga_tarefa_limpa_vinculo_da_escala(
         self, client, workspace, members, session
     ):
