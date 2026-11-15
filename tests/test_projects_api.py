@@ -293,6 +293,24 @@ class TestTarefas:
         assert registros.status_code == 200
         assert registros.json()[0]["description"] == "Implementação"
 
+    def test_mencao_em_comentario_gera_notificacao(self, client, workspace, members, session):
+        from database import get_or_create_user
+
+        usuario = get_or_create_user("sub-mention", "alice@example.com", "Alice")
+        members[0].user_id = usuario.id
+        session.commit()
+        projeto = _projeto(client, workspace.slug)
+        tarefa = _criar_tarefa(client, workspace.slug, projeto["id"], title="Decisão").json()
+        comentario = client.post(
+            f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}/comments",
+            json={"body": "@alice, pode revisar?"},
+        )
+        assert comentario.status_code == 200
+        _login(client, "sub-mention", "alice@example.com", "Alice")
+        notificacoes = client.get(f"/api/workspace/{workspace.slug}/notifications")
+        assert notificacoes.status_code == 200
+        assert any(item["type"] == "comment" for item in notificacoes.json())
+
     def test_apaga_tarefa_limpa_vinculo_da_escala(
         self, client, workspace, members, session
     ):

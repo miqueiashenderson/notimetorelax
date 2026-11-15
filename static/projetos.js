@@ -1421,7 +1421,7 @@ function renderTaskModal() {
         '<h4 style="margin:0 0 8px;font-size:12.5px;">Comentários (Markdown)</h4>' +
         comentarios +
         '<div style="display:flex;flex-direction:column;gap:6px;margin-top:8px;">' +
-          '<textarea id="newComment" rows="2" placeholder="Escreva um comentário..." style="font-size:12px;"></textarea>' +
+           '<textarea id="newComment" rows="2" placeholder="Escreva um comentário... Use @nome ou @email" style="font-size:12px;"></textarea>' +
           '<button class="btn btn-sm btn-primary" id="btnAddComment" style="align-self:flex-end;">Comentar</button>' +
         '</div>' +
       '</div>';

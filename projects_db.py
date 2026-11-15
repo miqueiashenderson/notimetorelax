@@ -6,6 +6,7 @@ apenas validam permissões/dados de entrada e chamam estas funções.
 
 import json
 import re
+import unicodedata
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlparse
 
@@ -155,6 +156,35 @@ def _membros_do_time(sess, team_id: int):
         .filter(TeamMember.team_id == team_id, Member.user_id.isnot(None))
         .all()
     )
+
+
+def _normalizar_mencao(valor: str) -> str:
+    texto = unicodedata.normalize("NFKD", valor).encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^a-z0-9._@-]", "", texto.lower()).lstrip("@")
+
+
+def _usuarios_mencionados(sess, workspace_id: int, texto: str) -> set[int]:
+    mencionados = set()
+    tokens = re.findall(r"@[\w.+-]+(?:@[\w.-]+)?", texto or "", flags=re.UNICODE)
+    if tokens:
+        membros = (
+            sess.query(Member, User)
+            .join(User, Member.user_id == User.id)
+            .filter(Member.workspace_id == workspace_id)
+            .all()
+        )
+        por_chave = {}
+        for membro, usuario in membros:
+            email = _normalizar_mencao(usuario.google_email)
+            nome = _normalizar_mencao(membro.name).replace(" ", "")
+            por_chave[email] = usuario.id
+            if nome:
+                por_chave[nome] = usuario.id
+        for token in tokens:
+            chave = _normalizar_mencao(token)
+            if chave in por_chave:
+                mencionados.add(por_chave[chave])
+    return mencionados
 
 
 def delete_workspace_data(workspace_id: int, sess=None):
@@ -2147,6 +2177,7 @@ def add_comment(task_id: int, workspace_id: int, body: str, actor_user_id=None):
                     destinatarios.add(uid)
         for (uid,) in sess.query(Watcher.user_id).filter_by(task_id=task_id).all():
             destinatarios.add(uid)
+        destinatarios.update(_usuarios_mencionados(sess, workspace_id, texto))
         destinatarios.discard(actor_user_id)
         for uid in destinatarios:
             _notificar(

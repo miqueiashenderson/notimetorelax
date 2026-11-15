@@ -215,6 +215,9 @@ Comentários aceitam Markdown básico e são registrados na atividade. Ao coment
 o usuário passa a acompanhar a tarefa automaticamente e os responsáveis podem
 receber uma notificação.
 
+Para mencionar alguém, use `@nome` ou `@email`. A conta precisa estar vinculada
+a um membro do workspace para receber a notificação.
+
 ### Links externos
 
 **Estado:** disponível na interface.
