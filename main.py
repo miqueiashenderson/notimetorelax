@@ -2282,6 +2282,30 @@ async def api_move_task(request: Request, slug: str, task_id: int):
     return JSONResponse(tarefa)
 
 
+@app.post("/api/workspace/{slug}/tasks/bulk-update")
+async def api_bulk_update_tasks(request: Request, slug: str):
+    ws, err = _load_authed_ws(request, slug)
+    resposta = err
+    if not resposta:
+        body = await request.json()
+        task_ids = body.get("task_ids", [])
+        changes = body.get("changes", {})
+        if not isinstance(task_ids, list) or not isinstance(changes, dict) or not task_ids:
+            resposta = JSONResponse({"erro": "Informe tarefas e alterações válidas."}, status_code=400)
+        else:
+            atualizadas, erro = projects_db.bulk_update_tasks(
+                task_ids,
+                ws.id,
+                changes,
+                actor_user_id=_current_user_id(request),
+            )
+            if erro:
+                resposta = JSONResponse({"erro": erro}, status_code=400)
+            else:
+                resposta = JSONResponse({"updated": atualizadas})
+    return resposta
+
+
 @app.post("/api/workspace/{slug}/tasks/{task_id}/comments")
 async def api_add_comment(request: Request, slug: str, task_id: int):
     ws, err = _load_authed_ws(request, slug)

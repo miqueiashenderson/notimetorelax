@@ -242,6 +242,31 @@ class TestTarefas:
         assert ciclo.status_code == 400
         assert "ciclo" in ciclo.json()["erro"]
 
+    def test_atualiza_tarefas_em_lote(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        colunas = _colunas(client, workspace.slug, projeto["id"])
+        primeira = _criar_tarefa(
+            client, workspace.slug, projeto["id"], title="Uma", column_id=colunas[0]["id"]
+        ).json()
+        segunda = _criar_tarefa(
+            client, workspace.slug, projeto["id"], title="Duas", column_id=colunas[0]["id"]
+        ).json()
+        resposta = client.post(
+            f"/api/workspace/{workspace.slug}/tasks/bulk-update",
+            json={
+                "task_ids": [primeira["id"], segunda["id"]],
+                "changes": {"priority": "alta", "column_id": colunas[1]["id"]},
+            },
+        )
+        assert resposta.status_code == 200
+        assert resposta.json()["updated"] == [primeira["id"], segunda["id"]]
+        for tarefa in (primeira, segunda):
+            atual = client.get(
+                f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}"
+            ).json()
+            assert atual["priority"] == "alta"
+            assert atual["column_id"] == colunas[1]["id"]
+
     def test_apaga_tarefa_limpa_vinculo_da_escala(
         self, client, workspace, members, session
     ):

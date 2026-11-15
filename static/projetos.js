@@ -56,6 +56,7 @@ let ACTIVITY = [];
 let FILTERS = { search: '', assignee: '', label: '', sprint: '', priority: '' };
 let SAVED_FILTERS = [];
 let NOTIFICATIONS = [];
+let SELECTED_TASK_IDS = new Set();
 let TASK_EDIT = null;
 let TASK_CACHE = {};
 let draggedTaskId = null;
@@ -644,6 +645,7 @@ function montarQueryFiltros() {
 function renderVisaoAtual() {
   if (VIEW === 'board') renderBoard();
   else if (VIEW === 'list') renderTaskList();
+  else if (VIEW === 'calendar') renderCalendar();
   else if (VIEW === 'backlog') renderBacklog();
   else if (VIEW === 'sprints') renderSprints();
   else if (VIEW === 'metrics') carregarMetricas();
@@ -738,7 +740,7 @@ function switchView(view) {
     tab.classList.toggle('active', ativo);
     tab.setAttribute('aria-selected', ativo ? 'true' : 'false');
   });
-  ['board', 'list', 'backlog', 'sprints', 'metrics', 'activity'].forEach(v => {
+  ['board', 'list', 'calendar', 'backlog', 'sprints', 'metrics', 'activity'].forEach(v => {
     const el = $('view-' + v);
     if (el) el.hidden = (v !== view);
   });
@@ -1044,6 +1046,7 @@ function renderTaskList() {
       let responsavel = 'Sem responsável';
       if (tarefa.assignee) responsavel = tarefa.assignee.name;
       return '<div class="task-list-row">' +
+        '<input type="checkbox" class="task-list-check" data-select-task="' + tarefa.id + '"' + (SELECTED_TASK_IDS.has(tarefa.id) ? ' checked' : '') + ' aria-label="Selecionar ' + esc(tarefa.title) + '">' +
         '<button type="button" class="task-list-title" data-open-task="' + tarefa.id + '" title="' + esc(tarefa.title) + '">' + esc(tarefa.title) + '</button>' +
         '<span class="task-list-muted">' + esc(tarefa._columnName || '—') + '</span>' +
         '<span class="task-list-muted">' + esc(responsavel) + '</span>' +
@@ -1051,7 +1054,88 @@ function renderTaskList() {
         '<span class="task-list-muted' + (tarefa.overdue ? ' overdue' : '') + '">' + esc(prazo) + '</span>' +
       '</div>';
     }).join('');
-    container.innerHTML = '<div class="task-list-head"><span>Tarefa</span><span>Status</span><span>Responsável</span><span>Prioridade</span><span>Prazo</span></div>' + linhas;
+    container.innerHTML = '<div class="task-list-head"><span></span><span>Tarefa</span><span>Status</span><span>Responsável</span><span>Prioridade</span><span>Prazo</span></div>' + linhas;
+  }
+  renderBulkOptions();
+  atualizarBulkBar();
+}
+
+function renderBulkOptions() {
+  const select = $('bulkStatus');
+  if (!select) return;
+  const atual = select.value;
+  let html = '<option value="">Status</option>';
+  const colunas = BOARD && BOARD.columns ? BOARD.columns : [];
+  html += colunas.map(coluna => '<option value="' + coluna.id + '">' + esc(coluna.name) + '</option>').join('');
+  select.innerHTML = html;
+  select.value = atual;
+}
+
+function atualizarBulkBar() {
+  const bar = $('bulkBar');
+  const count = $('bulkCount');
+  if (!bar || !count) return;
+  const total = SELECTED_TASK_IDS.size;
+  bar.hidden = total === 0;
+  count.textContent = total + (total === 1 ? ' selecionada' : ' selecionadas');
+}
+
+function limparSelecaoTarefas() {
+  SELECTED_TASK_IDS.clear();
+  atualizarBulkBar();
+  renderTaskList();
+}
+
+async function aplicarEdicaoEmMassa() {
+  const changes = {};
+  const status = $('bulkStatus');
+  const prioridade = $('bulkPriority');
+  const prazo = $('bulkDue');
+  if (status && status.value) changes.column_id = Number(status.value);
+  if (prioridade && prioridade.value) changes.priority = prioridade.value;
+  if (prazo && prazo.value) changes.due_date = prazo.value;
+  if (!Object.keys(changes).length) {
+    toast('Escolha pelo menos uma alteração.', true);
+  } else {
+    const r = await api(base() + '/tasks/bulk-update', {
+      method: 'POST', headers: JSONHDR,
+      body: JSON.stringify({ task_ids: Array.from(SELECTED_TASK_IDS), changes }),
+    });
+    if (!r.ok) toast((r.data && r.data.erro) || 'Falha ao atualizar tarefas.', true);
+    else {
+      toast(r.data.updated.length + ' tarefa(s) atualizada(s).');
+      limparSelecaoTarefas();
+      carregarProjeto();
+    }
+  }
+}
+
+function renderCalendar() {
+  const container = $('calendar');
+  if (!container) return;
+  const tarefas = tarefasDaLista().filter(tarefa => tarefa.due_date);
+  tarefas.sort((a, b) => String(a.due_date).localeCompare(String(b.due_date)));
+  if (!tarefas.length) {
+    container.innerHTML = '<div class="calendar-empty">Nenhuma tarefa com prazo nos filtros atuais.</div>';
+  } else {
+    const grupos = {};
+    tarefas.forEach(tarefa => {
+      if (!grupos[tarefa.due_date]) grupos[tarefa.due_date] = [];
+      grupos[tarefa.due_date].push(tarefa);
+    });
+    container.innerHTML = Object.keys(grupos).map(data => {
+      const itens = grupos[data].map(tarefa => {
+        let responsavel = 'Sem responsável';
+        if (tarefa.assignee) responsavel = tarefa.assignee.name;
+        return '<div class="calendar-task">' +
+          '<span class="priority-dot" style="background:' + esc((PRIORITY_META[tarefa.priority] || PRIORITY_META.media).color) + '"></span>' +
+          '<button type="button" class="calendar-task-title" data-open-task="' + tarefa.id + '">' + esc(tarefa.title) + '</button>' +
+          '<span class="task-list-muted">' + esc(responsavel) + '</span>' +
+          (tarefa.overdue ? '<span class="due overdue">Atrasada</span>' : '') +
+        '</div>';
+      }).join('');
+      return '<div class="calendar-day"><div class="calendar-day-head">' + fmtDate(data) + '</div>' + itens + '</div>';
+    }).join('');
   }
 }
 
@@ -2198,7 +2282,29 @@ function bindEvents() {
       const abrir = e.target.closest('[data-open-task]');
       if (abrir) abrirTarefa(Number(abrir.dataset.openTask));
     });
+    taskList.addEventListener('change', e => {
+      const checkbox = e.target.closest('[data-select-task]');
+      if (!checkbox) return;
+      const taskId = Number(checkbox.dataset.selectTask);
+      if (checkbox.checked) SELECTED_TASK_IDS.add(taskId);
+      else SELECTED_TASK_IDS.delete(taskId);
+      atualizarBulkBar();
+    });
   }
+
+  const bulkApply = $('btnApplyBulk');
+  if (bulkApply) bulkApply.addEventListener('click', aplicarEdicaoEmMassa);
+  const bulkClear = $('btnClearBulk');
+  if (bulkClear) bulkClear.addEventListener('click', limparSelecaoTarefas);
+  const calendar = $('calendar');
+  if (calendar) {
+    calendar.addEventListener('click', e => {
+      const abrir = e.target.closest('[data-open-task]');
+      if (abrir) abrirTarefa(Number(abrir.dataset.openTask));
+    });
+  }
+  const calendarNewTask = $('btnCalendarNewTask');
+  if (calendarNewTask) calendarNewTask.addEventListener('click', novaTarefaPrimeiraColuna);
 
   $('btnNewSprint').addEventListener('click', criarSprint);
   $('sprints').addEventListener('click', e => {

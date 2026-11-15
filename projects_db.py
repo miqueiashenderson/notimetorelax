@@ -1996,6 +1996,80 @@ def update_task(task_id: int, workspace_id: int, data: dict, actor_user_id=None)
         return _tarefa_por_id(sess, tarefa.id, workspace_id), None
 
 
+def bulk_update_tasks(task_ids: list[int], workspace_id: int, data: dict, actor_user_id=None):
+    """Atualiza em lote campos operacionais de tarefas do workspace."""
+    atualizadas = []
+    erro = None
+    ids = list(dict.fromkeys(item for item in task_ids if isinstance(item, int)))
+    with Session(get_engine()) as sess:
+        tarefas = (
+            sess.query(Task)
+            .join(Project, Task.project_id == Project.id)
+            .filter(Task.id.in_(ids), Project.workspace_id == workspace_id)
+            .all()
+            if ids else []
+        )
+        if len(tarefas) != len(ids):
+            erro = "Uma ou mais tarefas não pertencem a este workspace."
+        else:
+            for tarefa in tarefas:
+                if "priority" in data:
+                    if data.get("priority") not in PRIORITIES:
+                        erro = "Prioridade inválida."
+                    else:
+                        tarefa.priority = data["priority"]
+                if erro is None and "due_date" in data:
+                    vencimento = _data(data.get("due_date"))
+                    if vencimento is False:
+                        erro = "Data inválida (use AAAA-MM-DD)."
+                    else:
+                        tarefa.due_date = vencimento
+                if erro is None and "column_id" in data:
+                    coluna = _validar_coluna(sess, tarefa.project_id, data.get("column_id"))
+                    if coluna is False:
+                        erro = "Coluna inválida para uma das tarefas."
+                    else:
+                        tarefa.column_id = coluna.id if coluna else None
+                        tarefa.completed_at = _agora() if coluna and coluna.is_done else None
+                if erro is None and "sprint_id" in data:
+                    sprint = _validar_sprint(sess, tarefa.project_id, data.get("sprint_id"))
+                    if sprint is False:
+                        erro = "Sprint inválida para uma das tarefas."
+                    else:
+                        tarefa.sprint_id = sprint.id if sprint else None
+                if erro is None and ("assignee_member_id" in data or "assignee_team_id" in data):
+                    membro, time, validacao = _validar_responsavel(
+                        sess,
+                        workspace_id,
+                        data.get("assignee_member_id"),
+                        data.get("assignee_team_id"),
+                    )
+                    if validacao:
+                        erro = validacao
+                    else:
+                        tarefa.assignee_member_id = membro.id if membro else None
+                        tarefa.assignee_team_id = time.id if time else None
+                if erro is None:
+                    tarefa.version += 1
+                    tarefa.updated_at = _agora()
+                    _registrar_atividade(
+                        sess,
+                        workspace_id,
+                        tarefa.project_id,
+                        actor_user_id,
+                        "task",
+                        tarefa.id,
+                        "task.bulk_updated",
+                        {"fields": list(data.keys())},
+                    )
+                    atualizadas.append(tarefa.id)
+            if erro is None:
+                sess.commit()
+    if erro:
+        atualizadas = []
+    return atualizadas, erro
+
+
 def delete_task(task_id: int, workspace_id: int, actor_user_id=None):
     with Session(get_engine()) as sess:
         tarefa = (

@@ -164,6 +164,16 @@
   .task-list-title{border:0;background:none;color:var(--fg);text-align:left;cursor:pointer;font:500 12.5px var(--sans);padding:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
   .task-list-title:hover{color:var(--cyan);}
   .task-list-muted{color:var(--dim);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .bulk-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:9px 10px;margin-bottom:10px;background:var(--surface-2);border:1px solid var(--cyan);border-radius:8px;font-size:12px;}
+  .bulk-bar select,.bulk-bar input{background:var(--surface);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px 8px;font:12px var(--sans);}
+  .task-list-check{width:16px;height:16px;accent-color:var(--cyan);}
+  .calendar-list{display:flex;flex-direction:column;gap:12px;}
+  .calendar-day{background:var(--surface);border:1px solid var(--line);border-radius:9px;overflow:hidden;}
+  .calendar-day-head{padding:10px 14px;background:var(--surface-2);font:700 12px var(--mono);color:var(--fg);}
+  .calendar-task{display:flex;align-items:center;gap:10px;padding:10px 14px;border-top:1px solid var(--line-subtle);font-size:12px;}
+  .calendar-task-title{flex:1;min-width:0;color:var(--fg);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;}
+  .calendar-task-title:hover{color:var(--cyan);}
+  .calendar-empty{padding:32px;text-align:center;color:var(--dim);border:1px dashed var(--line);border-radius:8px;}
   @media (min-width:1200px){
     #btnToggleFilters{display:none;}
     .filter-panel{display:flex !important;}
@@ -444,6 +454,7 @@
       <div class="tabs" role="tablist">
         <button class="tab active" data-view="board" role="tab">Board</button>
         <button class="tab" data-view="list" role="tab">Lista</button>
+        <button class="tab" data-view="calendar" role="tab">Calendário</button>
         <button class="tab" data-view="backlog" role="tab">Backlog</button>
         <button class="tab" data-view="sprints" role="tab">Sprints</button>
         <button class="tab" data-view="metrics" role="tab">Métricas</button>
@@ -535,7 +546,28 @@
           </div>
           <button class="btn btn-primary btn-sm" id="btnListNewTask">+ Nova tarefa</button>
         </div>
+        <div id="bulkBar" class="bulk-bar" hidden>
+          <strong id="bulkCount">0 selecionadas</strong>
+          <select id="bulkStatus" aria-label="Alterar status em massa"><option value="">Status</option></select>
+          <select id="bulkPriority" aria-label="Alterar prioridade em massa">
+            <option value="">Prioridade</option><option value="urgente">Urgente</option><option value="alta">Alta</option><option value="media">Média</option><option value="baixa">Baixa</option>
+          </select>
+          <input id="bulkDue" type="date" aria-label="Alterar prazo em massa">
+          <button class="btn btn-primary btn-sm" id="btnApplyBulk">Aplicar</button>
+          <button class="btn btn-sm btn-ghost" id="btnClearBulk">Limpar seleção</button>
+        </div>
         <div id="taskList" class="task-list"></div>
+      </section>
+
+      <section id="view-calendar" hidden>
+        <div class="view-head">
+          <div>
+            <h2>Calendário</h2>
+            <p class="view-sub">Tarefas agrupadas por prazo para facilitar o planejamento da equipe.</p>
+          </div>
+          <button class="btn btn-primary btn-sm" id="btnCalendarNewTask">+ Nova tarefa</button>
+        </div>
+        <div id="calendar" class="calendar-list"></div>
       </section>
 
       <section id="view-sprints" hidden>
