@@ -70,7 +70,6 @@ if not DEBUG:
         for nome, valor in (
             ("GOOGLE_CLIENT_ID", GOOGLE_CLIENT_ID),
             ("GOOGLE_CLIENT_SECRET", GOOGLE_CLIENT_SECRET),
-            ("GOOGLE_REDIRECT_URI", GOOGLE_REDIRECT_URI),
         )
         if not valor
     ]
