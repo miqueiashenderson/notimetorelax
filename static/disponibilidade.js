@@ -372,7 +372,7 @@ function copySlotMeetingInfo(btn){
   const text = `Reunião da Equipe — ${DAY_NAMES_FULL[dayLabel] || dayLabel} (${slotLabel})
 Disponíveis (${free.length}): ${free.map(m=>m.name).join(', ') || 'Ninguém'}
 Ocupados (${busy.length}): ${busy.map(m=>`${esc(m.name)} (${busyReason(m, d, s)})`).join(', ') || 'Ninguém'}
-Link da grade: ${window.location.origin}/workspace/{{ workspace.slug }}`;
+Link da grade: ${window.location.origin}/workspace/${PAGE_DATA.slug}`;
 
   if(navigator.clipboard && navigator.clipboard.writeText){
     navigator.clipboard.writeText(text).then(()=>{
@@ -439,7 +439,7 @@ function saveExtraBusy(){
   const removed = [...draftRemoved].map(key => key.split(',').map(Number));
   const btnEl = document.getElementById('btnSaveExtra');
   if(btnEl) btnEl.disabled = true;
-  fetch(`/api/workspace/{{ workspace.slug }}/members/${myMember.id}/busy`, {
+  fetch(`/api/workspace/${encodeURIComponent(PAGE_DATA.slug)}/members/${myMember.id}/busy`, {
     method:'PATCH',
     headers:{'Content-Type':'application/json'},
     body: JSON.stringify({ extra_busy: arr, removed_busy: removed })
@@ -516,7 +516,7 @@ function deleteWorkspace(){
     `Apagar o workspace "${nome}" e todos os integrantes? Essa ação não pode ser desfeita.`,
     function(){
       if(btn) btn.disabled = true;
-      fetch(`/api/workspace/{{ workspace.slug }}`, {method:'DELETE'})
+      fetch(`/api/workspace/${encodeURIComponent(PAGE_DATA.slug)}`, {method:'DELETE'})
         .then(r => r.json().then(data => ({ok: r.ok, data})))
         .then(({ok, data}) => {
           if(!ok || data.erro){
@@ -543,7 +543,7 @@ const btnClaim = document.getElementById('btnClaimOwner');
 if(btnClaim){
   btnClaim.addEventListener('click', ()=>{
     btnClaim.disabled = true;
-    fetch(`/api/workspace/{{ workspace.slug }}/claim`, {method:'POST'})
+    fetch(`/api/workspace/${encodeURIComponent(PAGE_DATA.slug)}/claim`, {method:'POST'})
       .then(r => r.json())
       .then(data => {
         if(data.erro){
