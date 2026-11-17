@@ -817,7 +817,7 @@ async def escala_page(request: Request, slug: str):
 
 
 @app.post("/api/workspace")
-async def api_create_workspace(request: Request, name: str = Form(...), password: str = Form("")):
+async def api_create_workspace(request: Request, name: str = Form(""), password: str = Form("")):
     if not _require_google(request):
         return JSONResponse({"erro": "Faça login com Google."}, status_code=401)
     if not name or not name.strip():
