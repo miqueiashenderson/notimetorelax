@@ -5,6 +5,7 @@ from sqlalchemy import (
     create_engine, event, ForeignKey, UniqueConstraint, Index, and_, insert, or_, text,
 )
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.pool import NullPool, QueuePool
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, Session
 from datetime import datetime, timezone
@@ -377,12 +378,34 @@ def _sanitize_texto(valor: str, max_len: int = 120) -> str:
     return t[:max_len]
 
 
+SLUG_MAX_LEN = 40
+SLUGS_RESERVADOS = {
+    "api", "auth", "login", "logout", "static", "admin", "workspace",
+    "criar", "novo", "settings", "config", "home", "upload", "escala", "projetos",
+}
+
+
 def slugify(name: str) -> str:
-    s = name.lower().strip()
+    s = str(name or "").lower().strip()
     s = unicodedata.normalize('NFKD', s).encode('ASCII', 'ignore').decode('ASCII')
-    s = re.sub(r"[^\w\s-]", "", s)
-    s = re.sub(r"[-\s]+", "-", s)
-    return s.strip("-")
+    s = re.sub(r"[^a-z0-9\s_-]", "", s)
+    s = re.sub(r"[\s_-]+", "-", s)
+    s = s.strip("-")
+    return s[:SLUG_MAX_LEN].strip("-")
+
+
+def validar_slug(slug: str):
+    """Retorna a mensagem de erro do link, ou None quando ele é válido."""
+    erro = None
+    if not slug:
+        erro = "Use ao menos uma letra ou número no link do workspace."
+    elif len(slug) < 3:
+        erro = "O link deve ter ao menos 3 caracteres."
+    elif len(slug) > SLUG_MAX_LEN:
+        erro = f"O link deve ter no máximo {SLUG_MAX_LEN} caracteres."
+    elif slug in SLUGS_RESERVADOS:
+        erro = "Este link é reservado. Escolha outro."
+    return erro
 
 
 def init_db():
@@ -490,20 +513,45 @@ def _migrate(engine):
             ))
 
 
-def create_workspace(name: str, password: str | None = None, owner_id: int | None = None):
-    base_slug = slugify(name)
-    slug = base_slug
+def create_workspace(
+    name: str, password: str | None = None, owner_id: int | None = None,
+    slug: str | None = None,
+):
+    """Cria um workspace com o link informado (ou derivado do nome).
+
+    Retorna None quando o link é vazio, reservado ou já está em uso.
+    """
+    base_slug = slugify(slug if slug else name)
+    ws = None
+    if base_slug and base_slug not in SLUGS_RESERVADOS:
+        with Session(get_engine()) as sess:
+            existente = sess.query(Workspace).filter_by(slug=base_slug).first()
+            if not existente:
+                pw_hash = hash_password(password) if password else None
+                ws = Workspace(
+                    slug=base_slug, name=name, password_hash=pw_hash, owner_id=owner_id,
+                )
+                sess.add(ws)
+                try:
+                    sess.commit()
+                except IntegrityError:
+                    sess.rollback()
+                    ws = None
+                else:
+                    sess.refresh(ws)
+    return ws
+
+
+def set_workspace_password_hash(slug: str, password_hash: str | None):
+    """Define (hash pronto) ou remove a senha do workspace. True se atualizou."""
+    atualizado = False
     with Session(get_engine()) as sess:
-        counter = 1
-        while sess.query(Workspace).filter_by(slug=slug).first():
-            slug = f"{base_slug}-{counter}"
-            counter += 1
-        pw_hash = hash_password(password) if password else None
-        ws = Workspace(slug=slug, name=name, password_hash=pw_hash, owner_id=owner_id)
-        sess.add(ws)
-        sess.commit()
-        sess.refresh(ws)
-        return ws
+        ws = sess.query(Workspace).filter_by(slug=slug).first()
+        if ws:
+            ws.password_hash = password_hash
+            sess.commit()
+            atualizado = True
+    return atualizado
 
 
 def get_workspace(slug: str):

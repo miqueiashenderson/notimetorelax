@@ -426,7 +426,20 @@ def update_space(space_id: int, workspace_id: int, data: dict, actor_user_id=Non
             alterados["icon"] = espaco.icon
         if "team_id" in data:
             t_id = data.get("team_id")
-            espaco.team_id = int(t_id) if t_id else None
+            equipe = None
+            if t_id:
+                if isinstance(t_id, int) and not isinstance(t_id, bool):
+                    equipe = (
+                        sess.query(Team)
+                        .filter_by(id=t_id, workspace_id=workspace_id)
+                        .first()
+                    )
+                if equipe is None:
+                    return None
+            if equipe is not None:
+                espaco.team_id = equipe.id
+            else:
+                espaco.team_id = None
             alterados["team_id"] = espaco.team_id
         if "archived" in data:
             arquivado = bool(data["archived"])
@@ -3125,7 +3138,6 @@ def list_time_entries(task_id: int, workspace_id: int):
             for entry, user in rows:
                 dados = entry.to_dict()
                 dados["user_name"] = user.google_name or user.google_email
-                dados["user_email"] = user.google_email
                 resultado.append(dados)
         return resultado
 

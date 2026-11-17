@@ -39,6 +39,14 @@ def clean_tables():
     yield
 
 
+@pytest.fixture(autouse=True)
+def reset_rate_limit():
+    import main
+    main._RL.clear()
+    yield
+    main._RL.clear()
+
+
 @pytest.fixture
 def engine():
     return _test_engine

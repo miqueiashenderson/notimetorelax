@@ -11,9 +11,10 @@ load_dotenv()
 logger = logging.getLogger("notimetorelax")
 
 from database import (
-    init_db, create_workspace, get_workspace, get_members, get_member,
+    init_db, create_workspace, get_workspace, get_members, get_member, slugify,
+    validar_slug, set_workspace_password_hash,
     add_member, remove_member, delete_workspace, claim_workspace,
-    check_password, get_or_create_user, get_user,
+    check_password, hash_password, get_or_create_user, get_user,
     update_extra_busy, update_own_extra_busy, update_own_busy,
     get_teams, get_team, create_team, update_team, delete_team,
     get_team_members, get_workspace_team_members, add_team_member,
@@ -817,13 +818,39 @@ async def escala_page(request: Request, slug: str):
 
 
 @app.post("/api/workspace")
-async def api_create_workspace(request: Request, name: str = Form(""), password: str = Form("")):
+async def api_create_workspace(
+    request: Request,
+    name: str = Form(""),
+    password: str = Form(""),
+    slug: str = Form(""),
+):
     if not _require_google(request):
         return JSONResponse({"erro": "Faça login com Google."}, status_code=401)
     if not name or not name.strip():
         return JSONResponse({"erro": "Nome é obrigatório."}, status_code=400)
+    nome = name.strip()
+    if len(nome) > 80:
+        return JSONResponse({"erro": "O nome deve ter no máximo 80 caracteres."}, status_code=400)
+    slug_desejado = slugify(slug if slug.strip() else nome)
+    erro_slug = validar_slug(slug_desejado)
+    if erro_slug:
+        return JSONResponse({"erro": erro_slug}, status_code=400)
+    user_id = _current_user_id(request)
+    if not _rate_limit(f"create:{user_id or _client_ip(request)}", limit=5, window=3600):
+        return JSONResponse(
+            {"erro": "Muitos workspaces criados. Tente novamente mais tarde."},
+            status_code=429,
+        )
     pw = password.strip() if password else ""
-    ws = create_workspace(name.strip(), pw if pw else None, owner_id=_current_user_id(request))
+    if pw and len(pw) < 8:
+        return JSONResponse({"erro": "A senha deve ter ao menos 8 caracteres."}, status_code=400)
+    ws = create_workspace(
+        nome, pw if pw else None, owner_id=user_id, slug=slug_desejado,
+    )
+    if not ws:
+        return JSONResponse(
+            {"erro": "Este link já está em uso. Escolha outro."}, status_code=409,
+        )
     resp = JSONResponse(ws.to_dict())
     if pw:
         token = _make_session_token(ws.slug)
@@ -841,12 +868,7 @@ async def api_workspace_exists(slug: str, request: Request):
     ws = get_workspace(slug)
     if not ws:
         return JSONResponse({"exists": False})
-    return JSONResponse({
-        "exists": True,
-        "slug": ws.slug,
-        "name": ws.name,
-        "has_password": bool(ws.password_hash),
-    })
+    return JSONResponse({"exists": True})
 
 
 @app.get("/api/workspace/{slug}/members")
@@ -973,7 +995,7 @@ async def api_auth(slug: str, request: Request):
         return JSONResponse({"erro": "Faça login com Google."}, status_code=401)
     if not ws.password_hash:
         return JSONResponse({"erro": "Workspace não possui senha."}, status_code=400)
-    if not _rate_limit(f"auth:{slug}", limit=10, window=60):
+    if not _rate_limit(f"auth:{slug}:{_client_ip(request)}", limit=10, window=60):
         return JSONResponse({"erro": "Muitas tentativas. Tente novamente em instantes."}, status_code=429)
     body = await request.json()
     password = body.get("password", "")
@@ -1673,6 +1695,11 @@ async def api_claim_workspace(request: Request, slug: str):
         return JSONResponse({"erro": "Faça login com Google."}, status_code=401)
     if not _require_auth(request, ws):
         return JSONResponse({"erro": "Acesso negado."}, status_code=403)
+    if not ws.password_hash:
+        return JSONResponse(
+            {"erro": "Só é possível vincular criador em workspace protegido por senha."},
+            status_code=403,
+        )
     ws = claim_workspace(slug, _current_user_id(request))
     if ws is None:
         return JSONResponse({"erro": "Workspace não encontrado."}, status_code=404)
@@ -1681,6 +1708,41 @@ async def api_claim_workspace(request: Request, slug: str):
             {"erro": "Este workspace já tem um criador."}, status_code=409
         )
     return JSONResponse(ws.to_dict())
+
+
+@app.patch("/api/workspace/{slug}/settings")
+async def api_workspace_settings(request: Request, slug: str):
+    ws = get_workspace(slug)
+    if not ws:
+        return JSONResponse({"erro": "Workspace não encontrado."}, status_code=404)
+    if not _require_google(request):
+        return JSONResponse({"erro": "Faça login com Google."}, status_code=401)
+    if not _require_auth(request, ws):
+        return JSONResponse({"erro": "Acesso negado."}, status_code=403)
+    user_id = _current_user_id(request)
+    if not user_id or ws.owner_id != user_id:
+        return JSONResponse(
+            {"erro": "Apenas o criador pode alterar a privacidade do workspace."},
+            status_code=403,
+        )
+    body = await request.json()
+    if body.get("remove_password") is True:
+        set_workspace_password_hash(slug, None)
+        resp = JSONResponse({"ok": True, "has_password": False})
+        resp.delete_cookie(key=f"ws_{slug}", path="/")
+    else:
+        nova_senha = body.get("password")
+        if not isinstance(nova_senha, str) or len(nova_senha.strip()) < 8:
+            return JSONResponse(
+                {"erro": "A senha deve ter ao menos 8 caracteres."}, status_code=400,
+            )
+        set_workspace_password_hash(slug, hash_password(nova_senha.strip()))
+        resp = JSONResponse({"ok": True, "has_password": True})
+        resp.set_cookie(
+            key=f"ws_{slug}", value=_make_session_token(slug),
+            httponly=True, max_age=SESSION_TTL, path="/", samesite="lax", secure=not DEBUG,
+        )
+    return resp
 
 
 # ─── Projetos: página e API ──────────────────────────────────────────────────
@@ -1810,6 +1872,14 @@ async def api_update_space(request: Request, slug: str, space_id: int):
     if not _can_manage_space(ws, user_id, space_id):
         return JSONResponse({"erro": "Apenas administradores ou o gerente deste setor podem editá-lo."}, status_code=403)
     body = await request.json()
+    if "team_id" in body:
+        t_id = body.get("team_id")
+        if t_id:
+            equipe = None
+            if isinstance(t_id, int) and not isinstance(t_id, bool):
+                equipe = get_team(t_id)
+            if not equipe or equipe.workspace_id != ws.id:
+                return JSONResponse({"erro": "Equipe não encontrada."}, status_code=400)
     espaco = projects_db.update_space(space_id, ws.id, body, actor_user_id=user_id)
     if not espaco:
         return JSONResponse({"erro": "Setor não encontrado."}, status_code=404)
@@ -2437,17 +2507,33 @@ async def api_link_task_schedule(request: Request, slug: str, task_id: int):
     body = await request.json()
     entry_id = _coerce_int(body.get("entry_id"))
     if entry_id is not None:
+        entry = get_schedule_entry(entry_id)
+        if not entry or entry.workspace_id != ws.id:
+            return JSONResponse({"erro": "Bloco da escala não encontrado."}, status_code=404)
+        team = get_team(entry.team_id)
+        if not _can_manage_team(ws, team, user_id):
+            return JSONResponse({"erro": "Você não pode editar esta equipe."}, status_code=403)
         dados, erro = projects_db.link_schedule_entry(
             task_id, entry_id, ws.id, actor_user_id=user_id
         )
     else:
+        team_id = _coerce_int(body.get("team_id"))
+        team = None
+        if team_id is not None:
+            team = get_team(team_id)
+        if not team or team.workspace_id != ws.id:
+            return JSONResponse({"erro": "Equipe não encontrada."}, status_code=404)
+        if not _can_manage_team(ws, team, user_id):
+            return JSONResponse({"erro": "Você não pode editar esta equipe."}, status_code=403)
         dados, erro = projects_db.create_schedule_for_task(
-            task_id, ws.id, _coerce_int(body.get("team_id")),
+            task_id, ws.id, team_id,
             _coerce_int(body.get("day")), _coerce_int(body.get("slot")),
             actor_user_id=user_id,
         )
     if erro:
-        status = 404 if "não encontrad" in erro else 400
+        status = 400
+        if "não encontrad" in erro:
+            status = 404
         return JSONResponse({"erro": erro}, status_code=status)
     return JSONResponse(dados)
 
@@ -2457,6 +2543,13 @@ async def api_unlink_task_schedule(request: Request, slug: str, task_id: int, en
     ws, err = _load_authed_ws(request, slug)
     if err:
         return err
+    user_id = _current_user_id(request)
+    entry = get_schedule_entry(entry_id)
+    if not entry or entry.workspace_id != ws.id:
+        return JSONResponse({"erro": "Bloco não encontrado."}, status_code=404)
+    team = get_team(entry.team_id)
+    if not _can_manage_team(ws, team, user_id):
+        return JSONResponse({"erro": "Você não pode editar esta equipe."}, status_code=403)
     if not projects_db.unlink_schedule_entry(task_id, entry_id, ws.id):
         return JSONResponse({"erro": "Bloco não encontrado."}, status_code=404)
     return JSONResponse({"ok": True})

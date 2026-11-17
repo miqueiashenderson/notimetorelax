@@ -539,6 +539,101 @@ if(btnDeleteWorkspace){
   btnDeleteWorkspace.addEventListener('click', deleteWorkspace);
 }
 
+function atualizarPainelPrivacidade(protegido){
+  WORKSPACE.has_password = protegido;
+  const status = document.getElementById('privacyStatus');
+  if(status){
+    if(protegido){
+      status.textContent = 'Este workspace está protegido por senha. Só entra quem souber a senha.';
+    } else {
+      status.textContent = 'Este workspace está aberto: qualquer pessoa com o link entra.';
+    }
+  }
+  const btnRemove = document.getElementById('btnRemovePrivacy');
+  if(btnRemove){
+    btnRemove.hidden = !protegido;
+  }
+}
+
+function salvarPrivacidade(){
+  const senhaEl = document.getElementById('privacyPassword');
+  const confirmEl = document.getElementById('privacyPasswordConfirm');
+  const btn = document.getElementById('btnSavePrivacy');
+  const senha = senhaEl ? senhaEl.value : '';
+  const confirmacao = confirmEl ? confirmEl.value : '';
+  let erro = null;
+  if(senha.length < 8){
+    erro = 'A senha deve ter ao menos 8 caracteres.';
+  } else if(senha !== confirmacao){
+    erro = 'As senhas não coincidem.';
+  }
+  if(erro){
+    showMessage(erro, true);
+  } else {
+    if(btn) btn.disabled = true;
+    fetch(`/api/workspace/${encodeURIComponent(PAGE_DATA.slug)}/settings`, {
+      method:'PATCH',
+      headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({ password: senha })
+    })
+    .then(r => r.json().then(data => ({ok: r.ok, data})))
+    .then(({ok, data}) => {
+      if(!ok || data.erro){
+        showMessage(data.erro || 'Não foi possível salvar a senha.', true);
+      } else {
+        if(senhaEl) senhaEl.value = '';
+        if(confirmEl) confirmEl.value = '';
+        atualizarPainelPrivacidade(true);
+        showMessage('Senha do workspace atualizada.', false);
+      }
+      if(btn) btn.disabled = false;
+    })
+    .catch(() => {
+      showMessage('Erro ao salvar a senha. Tente novamente.', true);
+      if(btn) btn.disabled = false;
+    });
+  }
+}
+
+function removerPrivacidade(){
+  const btn = document.getElementById('btnRemovePrivacy');
+  confirmarAcao(
+    'Remover a senha do workspace? Qualquer pessoa com o link poderá entrar.',
+    function(){
+      if(btn) btn.disabled = true;
+      fetch(`/api/workspace/${encodeURIComponent(PAGE_DATA.slug)}/settings`, {
+        method:'PATCH',
+        headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({ remove_password: true })
+      })
+      .then(r => r.json().then(data => ({ok: r.ok, data})))
+      .then(({ok, data}) => {
+        if(!ok || data.erro){
+          showMessage(data.erro || 'Não foi possível remover a senha.', true);
+        } else {
+          atualizarPainelPrivacidade(false);
+          showMessage('Senha removida. O workspace voltou a ser aberto.', false);
+        }
+        if(btn) btn.disabled = false;
+      })
+      .catch(() => {
+        showMessage('Erro ao remover a senha. Tente novamente.', true);
+        if(btn) btn.disabled = false;
+      });
+    }
+  );
+}
+
+const btnSavePrivacy = document.getElementById('btnSavePrivacy');
+if(btnSavePrivacy){
+  btnSavePrivacy.addEventListener('click', salvarPrivacidade);
+}
+
+const btnRemovePrivacy = document.getElementById('btnRemovePrivacy');
+if(btnRemovePrivacy){
+  btnRemovePrivacy.addEventListener('click', removerPrivacidade);
+}
+
 const btnClaim = document.getElementById('btnClaimOwner');
 if(btnClaim){
   btnClaim.addEventListener('click', ()=>{

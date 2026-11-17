@@ -177,7 +177,8 @@ def notify_task_assigned(
             </div>
             <p>Acesse o sistema para acompanhar o trabalho.</p>
         """
-        subject = f"[NoTimeToRelax] Tarefa atribuída: {task_title}"
+        assunto = " ".join(str(task_title).split())
+        subject = f"[NoTimeToRelax] Tarefa atribuída: {assunto}"
         html = _html_base(f"Tarefa atribuída: {titulo_seguro}", body, workspace_url)
         text = f"Tarefa atribuída: {task_title}\nProjeto: {project_name}\n\n{task_description}\n{workspace_url}"
         resultado = send_email(recipients, subject, html, text)

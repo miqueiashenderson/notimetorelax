@@ -1,7 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from database import get_or_create_user, add_member, get_member, Workspace
+from database import get_or_create_user, add_member, get_member, get_workspace, Workspace
 
 
 def _login(client, sub, email, name=""):
@@ -9,6 +9,11 @@ def _login(client, sub, email, name=""):
     user = get_or_create_user(sub, email, name)
     client.cookies.set("user_session", mm._make_user_session_token(user.id))
     return user
+
+
+def _auth_workspace(client, slug):
+    import main as mm
+    client.cookies.set(f"ws_{slug}", mm._make_session_token(slug))
 
 
 class TestLanding:
@@ -21,6 +26,13 @@ class TestLanding:
         resp = client.get("/")
         assert "NoTimeToRelax" in resp.text
 
+    def test_landing_tem_link_editavel_e_tela_de_sucesso(self, client):
+        resp = client.get("/")
+        assert 'id="createSlug"' in resp.text
+        assert 'id="createPasswordConfirm"' in resp.text
+        assert 'id="createSuccess"' in resp.text
+        assert 'id="successOpen"' in resp.text
+
 
 class TestCreateWorkspaceAPI:
     def test_create_without_password(self, client):
@@ -32,11 +44,33 @@ class TestCreateWorkspaceAPI:
         assert data["has_password"] is False
 
     def test_create_with_password(self, client):
-        resp = client.post("/api/workspace", data={"name": "Secreto", "password": "123"})
+        resp = client.post("/api/workspace", data={"name": "Secreto", "password": "12345678"})
         assert resp.status_code == 200
         data = resp.json()
         assert data["has_password"] is True
         assert f"ws_{data['slug']}" in resp.cookies
+
+    def test_create_with_short_password(self, client):
+        resp = client.post("/api/workspace", data={"name": "Curto", "password": "123"})
+        assert resp.status_code == 400
+        assert "8 caracteres" in resp.json()["erro"]
+
+    def test_create_with_custom_slug(self, client):
+        resp = client.post(
+            "/api/workspace", data={"name": "Ciência", "slug": "minha_equipe"},
+        )
+        assert resp.status_code == 200
+        assert resp.json()["slug"] == "minha-equipe"
+
+    def test_create_with_reserved_slug(self, client):
+        resp = client.post("/api/workspace", data={"name": "API", "slug": "api"})
+        assert resp.status_code == 400
+        assert "reservado" in resp.json()["erro"]
+
+    def test_create_with_too_long_name(self, client):
+        resp = client.post("/api/workspace", data={"name": "x" * 81})
+        assert resp.status_code == 400
+        assert "80 caracteres" in resp.json()["erro"]
 
     def test_create_with_empty_name(self, client):
         resp = client.post("/api/workspace", data={"name": ""})
@@ -48,10 +82,78 @@ class TestCreateWorkspaceAPI:
         assert resp.status_code == 400
 
     def test_create_duplicate_slug(self, client):
-        client.post("/api/workspace", data={"name": "CC"})
-        resp = client.post("/api/workspace", data={"name": "CC"})
+        client.post("/api/workspace", data={"name": "Computacao"})
+        resp = client.post("/api/workspace", data={"name": "Computacao"})
+        assert resp.status_code == 409
+        assert "link" in resp.json()["erro"].lower()
+
+    def test_create_with_nome_sem_letras_ou_numeros(self, client):
+        resp = client.post("/api/workspace", data={"name": "!!!"})
+        assert resp.status_code == 400
+        assert "letra" in resp.json()["erro"]
+
+
+class TestWorkspaceExistsAPI:
+    def test_exists_nao_expoe_nome_nem_senha(self, client, workspace):
+        resp = client.get(f"/api/workspace/{workspace.slug}/exists")
         assert resp.status_code == 200
-        assert resp.json()["slug"] == "cc-1"
+        assert resp.json() == {"exists": True}
+
+    def test_exists_falso(self, client):
+        resp = client.get("/api/workspace/nao-existe/exists")
+        assert resp.status_code == 200
+        assert resp.json() == {"exists": False}
+
+
+class TestWorkspaceSettingsAPI:
+    def test_owner_define_senha(self, client):
+        _login(client, "sub-ana", "ana@x.com", "Ana")
+        slug = client.post("/api/workspace", data={"name": "Privado"}).json()["slug"]
+        resp = client.patch(
+            f"/api/workspace/{slug}/settings", json={"password": "segredo123"},
+        )
+        assert resp.status_code == 200
+        assert resp.json() == {"ok": True, "has_password": True}
+        assert f"ws_{slug}" in resp.cookies
+        assert get_workspace(slug).password_hash is not None
+
+    def test_owner_remove_senha(self, client):
+        _login(client, "sub-ana", "ana@x.com", "Ana")
+        resp = client.post(
+            "/api/workspace", data={"name": "Privado", "password": "segredo123"},
+        )
+        slug = resp.json()["slug"]
+        resp = client.patch(
+            f"/api/workspace/{slug}/settings", json={"remove_password": True},
+        )
+        assert resp.status_code == 200
+        assert resp.json() == {"ok": True, "has_password": False}
+        assert get_workspace(slug).password_hash is None
+
+    def test_senha_curta(self, client):
+        _login(client, "sub-ana", "ana@x.com", "Ana")
+        slug = client.post("/api/workspace", data={"name": "Privado"}).json()["slug"]
+        resp = client.patch(
+            f"/api/workspace/{slug}/settings", json={"password": "123"},
+        )
+        assert resp.status_code == 400
+        assert "8 caracteres" in resp.json()["erro"]
+
+    def test_nao_owner_recebe_403(self, client):
+        _login(client, "sub-ana", "ana@x.com", "Ana")
+        slug = client.post("/api/workspace", data={"name": "Da Ana"}).json()["slug"]
+        _login(client, "sub-bob", "bob@x.com", "Bob")
+        resp = client.patch(
+            f"/api/workspace/{slug}/settings", json={"password": "segredo123"},
+        )
+        assert resp.status_code == 403
+
+    def test_sem_login_recebe_403(self, client, workspace):
+        resp = client.patch(
+            f"/api/workspace/{workspace.slug}/settings",
+            json={"password": "segredo123"},
+        )
+        assert resp.status_code == 403
 
 
 class TestDashboardPage:
@@ -88,6 +190,23 @@ class TestDashboardPage:
         assert resp.status_code == 200
         panel_attrs = resp.text.split('id="deleteWorkspacePanel"')[1].split(">")[0]
         assert "hidden" in panel_attrs
+
+    def test_dashboard_mostra_privacidade_para_owner(self, client):
+        _login(client, "sub-ana", "ana@x.com", "Ana")
+        slug = client.post("/api/workspace", data={"name": "Privacidade"}).json()["slug"]
+        resp = client.get(f"/workspace/{slug}")
+        assert resp.status_code == 200
+        assert 'id="privacyPanel"' in resp.text
+        assert 'id="btnSavePrivacy"' in resp.text
+
+    def test_dashboard_nao_mostra_privacidade_para_nao_owner(self, client, workspace, session):
+        ana = get_or_create_user("sub-ana", "ana@x.com", "Ana")
+        workspace.owner_id = ana.id
+        session.commit()
+        _login(client, "sub-bob", "bob@x.com", "Bob")
+        resp = client.get(f"/workspace/{workspace.slug}")
+        assert resp.status_code == 200
+        assert 'id="privacyPanel"' not in resp.text
 
 
 class TestLoginPage:
@@ -290,20 +409,22 @@ class TestDeleteWorkspaceAPI:
 
 
 class TestClaimWorkspaceAPI:
-    def test_claim_sets_owner(self, client, workspace, session):
+    def test_claim_sets_owner(self, client, workspace_with_password, session):
         from database import get_workspace
         user = _login(client, "sub-ana", "ana@x.com", "Ana")
-        resp = client.post(f"/api/workspace/{workspace.slug}/claim")
+        _auth_workspace(client, workspace_with_password.slug)
+        resp = client.post(f"/api/workspace/{workspace_with_password.slug}/claim")
         assert resp.status_code == 200
         assert resp.json()["owner_id"] == user.id
-        assert get_workspace(workspace.slug).owner_id == user.id
+        assert get_workspace(workspace_with_password.slug).owner_id == user.id
 
-    def test_claim_already_owned(self, client, workspace, session):
+    def test_claim_already_owned(self, client, workspace_with_password, session):
         ana = _login(client, "sub-ana", "ana@x.com", "Ana")
-        workspace.owner_id = ana.id
+        workspace_with_password.owner_id = ana.id
         session.commit()
         _login(client, "sub-bob", "bob@x.com", "Bob")
-        resp = client.post(f"/api/workspace/{workspace.slug}/claim")
+        _auth_workspace(client, workspace_with_password.slug)
+        resp = client.post(f"/api/workspace/{workspace_with_password.slug}/claim")
         assert resp.status_code == 409
         assert "já tem um criador" in resp.json()["erro"]
 
@@ -317,20 +438,27 @@ class TestClaimWorkspaceAPI:
         resp = client.post(f"/api/workspace/{workspace_with_password.slug}/claim")
         assert resp.status_code == 403
 
+    def test_claim_recusa_workspace_sem_senha(self, client, workspace):
+        _login(client, "sub-ana", "ana@x.com", "Ana")
+        resp = client.post(f"/api/workspace/{workspace.slug}/claim")
+        assert resp.status_code == 403
+        assert "senha" in resp.json()["erro"].lower()
+
     def test_claim_requires_google(self, client, workspace, monkeypatch):
         import main as mm
         monkeypatch.setattr(mm, "GOOGLE_CLIENT_ID", "fake-id")
         resp = client.post(f"/api/workspace/{workspace.slug}/claim")
         assert resp.status_code == 401
 
-    def test_owner_can_delete_after_claim(self, client, workspace, session):
+    def test_owner_can_delete_after_claim(self, client, workspace_with_password, session):
         from database import get_workspace
         user = _login(client, "sub-ana", "ana@x.com", "Ana")
-        client.post(f"/api/workspace/{workspace.slug}/claim")
-        assert get_workspace(workspace.slug).owner_id == user.id
-        resp = client.delete(f"/api/workspace/{workspace.slug}")
+        _auth_workspace(client, workspace_with_password.slug)
+        client.post(f"/api/workspace/{workspace_with_password.slug}/claim")
+        assert get_workspace(workspace_with_password.slug).owner_id == user.id
+        resp = client.delete(f"/api/workspace/{workspace_with_password.slug}")
         assert resp.status_code == 200
-        assert get_workspace(workspace.slug) is None
+        assert get_workspace(workspace_with_password.slug) is None
 
 
 class TestExportCSV:

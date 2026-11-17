@@ -472,6 +472,13 @@ class TestSprints:
 
 
 class TestEscalaEMetricas:
+    @pytest.fixture(autouse=True)
+    def _dono(self, client, workspace, session):
+        owner = _login(client, "sub-dono-escala", "dono-escala@x.com", "Dono")
+        workspace.owner_id = owner.id
+        session.commit()
+        return owner
+
     def test_vincula_bloco_existente_da_escala(self, client, workspace, members):
         from database import add_schedule_entry
 
@@ -542,6 +549,65 @@ class TestEscalaEMetricas:
         acoes = [e["action"] for e in resp.json()]
         assert "project.created" in acoes
         assert "task.created" in acoes
+
+
+class TestEscalaAutorizacao:
+    def _preparar(self, client, workspace, session):
+        owner = _login(client, "sub-dono-autz", "dono-autz@x.com", "Dono")
+        workspace.owner_id = owner.id
+        session.commit()
+        time = create_team(workspace.id, "Equipe A")
+        projeto = _projeto(client, workspace.slug)
+        tarefa = _criar_tarefa(client, workspace.slug, projeto["id"], title="Tarefa").json()
+        return time, tarefa
+
+    def test_membro_comum_nao_cria_bloco_pelo_modal(self, client, workspace, session):
+        time, tarefa = self._preparar(client, workspace, session)
+        comum = _login(client, "sub-comum-autz", "comum-autz@x.com", "Comum")
+        add_member(workspace.id, "Comum", "CC", [], user_id=comum.id)
+        resp = client.post(
+            f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}/schedule",
+            json={"team_id": time.id, "day": 1, "slot": 1},
+        )
+        assert resp.status_code == 403
+
+    def test_membro_comum_nao_vincula_bloco_existente(self, client, workspace, session):
+        from database import add_schedule_entry
+
+        time, tarefa = self._preparar(client, workspace, session)
+        entrada = add_schedule_entry(workspace.id, time.id, 2, 2, "bloco")
+        comum = _login(client, "sub-comum-autz", "comum-autz@x.com", "Comum")
+        add_member(workspace.id, "Comum", "CC", [], user_id=comum.id)
+        resp = client.post(
+            f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}/schedule",
+            json={"entry_id": entrada.id},
+        )
+        assert resp.status_code == 403
+
+    def test_membro_comum_nao_desvincula_bloco_existente(self, client, workspace, session):
+        from database import add_schedule_entry
+
+        time, tarefa = self._preparar(client, workspace, session)
+        entrada = add_schedule_entry(
+            workspace.id, time.id, 3, 3, "bloco", task_id=tarefa["id"]
+        )
+        comum = _login(client, "sub-comum-autz", "comum-autz@x.com", "Comum")
+        add_member(workspace.id, "Comum", "CC", [], user_id=comum.id)
+        resp = client.delete(
+            f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}/schedule/{entrada.id}"
+        )
+        assert resp.status_code == 403
+
+    def test_lider_da_equipe_pode_criar_bloco_pelo_modal(self, client, workspace, session):
+        time, tarefa = self._preparar(client, workspace, session)
+        lider = _login(client, "sub-lider-autz", "lider-autz@x.com", "Líder")
+        membro = add_member(workspace.id, "Líder", "CC", [], user_id=lider.id)[0]
+        add_team_member(time.id, membro.id, is_leader=True)
+        resp = client.post(
+            f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}/schedule",
+            json={"team_id": time.id, "day": 4, "slot": 4},
+        )
+        assert resp.status_code == 200
 
 
 class TestFiltrosENotificacoes:
@@ -713,6 +779,20 @@ class TestSpacesCRUD:
         resp = _criar_tarefa(client, workspace.slug, projeto["id"], title="Entrega", due_date="2026-12-31")
         assert resp.status_code == 200
         assert resp.json()["due_date"] == "2026-12-31"
+
+    def test_nao_aceita_equipe_de_outro_workspace_no_setor(self, client, workspace, members):
+        espaco = client.post(
+            f"/api/workspace/{workspace.slug}/spaces", json={"name": "Setor"}
+        ).json()
+        outro = client.post("/api/workspace", data={"name": "Outro Workspace"}).json()
+        equipe_outra = create_team(outro["id"], "Equipe de fora")
+        url = f"/api/workspace/{workspace.slug}/spaces/{espaco['id']}"
+        recusado = client.patch(url, json={"team_id": equipe_outra.id})
+        assert recusado.status_code == 400
+        equipe_local = create_team(workspace.id, "Equipe local")
+        aceito = client.patch(url, json={"team_id": equipe_local.id})
+        assert aceito.status_code == 200
+        assert aceito.json()["team_id"] == equipe_local.id
 
 
 

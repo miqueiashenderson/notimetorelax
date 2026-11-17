@@ -95,6 +95,33 @@
   .danger-panel h2{color:var(--magenta);}
   .danger-copy{font-size:12.5px;color:var(--dim);line-height:1.5;margin:0 0 12px;}
 
+  .privacy-copy{font-size:12.5px;color:var(--dim);line-height:1.5;margin:0;}
+  .privacy-form{margin-top:14px;}
+  .privacy-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;}
+  .privacy-field label{
+    display:block;
+    font-family:var(--mono);
+    font-size:10.5px;
+    letter-spacing:.06em;
+    text-transform:uppercase;
+    color:var(--dim);
+    margin-bottom:6px;
+  }
+  .privacy-field input{
+    width:100%;
+    padding:9px 11px;
+    border-radius:6px;
+    border:1px solid var(--line);
+    background:var(--surface-2);
+    color:var(--fg);
+    font-family:var(--sans);
+    font-size:13px;
+    outline:none;
+  }
+  .privacy-field input:focus{border-color:var(--cyan);box-shadow:0 0 0 2px rgba(61,219,217,.12);}
+  .privacy-actions{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;}
+  @media (max-width:640px){.privacy-grid{grid-template-columns:1fr;}}
+
   .members{display:flex;flex-wrap:wrap;gap:8px;}
   .chip{
     display:flex;align-items:center;gap:7px;
@@ -470,7 +497,7 @@
     </div>
   </header>
 
-  {% if not workspace.owner_id %}
+  {% if not workspace.owner_id and workspace.has_password %}
   <section class="panel" id="claimPanel">
     <div class="panel-actions" style="justify-content:space-between;">
       <div>
@@ -478,6 +505,15 @@
         <p style="font-size:12.5px;color:var(--dim);line-height:1.5;margin:4px 0 0;">Este workspace foi criado antes da funcionalidade de criador. Se você é o responsável por ele, vincule sua conta para poder gerenciá-lo.</p>
       </div>
       <button class="btn btn-primary" id="btnClaimOwner">Vincular minha conta como criador</button>
+    </div>
+  </section>
+  {% elif not workspace.owner_id %}
+  <section class="panel" id="claimPanel">
+    <div class="panel-actions" style="justify-content:space-between;">
+      <div>
+        <h2 style="color:var(--yellow);">Criador não vinculado</h2>
+        <p style="font-size:12.5px;color:var(--dim);line-height:1.5;margin:4px 0 0;">Este workspace não tem criador vinculado. Por segurança, o vínculo automático só é permitido em workspaces protegidos por senha.</p>
+      </div>
     </div>
   </section>
   {% endif %}
@@ -593,6 +629,33 @@
       <div style="display:flex;gap:10px;justify-content:center;margin-top:18px;">
         <button class="btn" data-action="copy-link">Copiar link para a equipe</button>
         <a href="/workspace/{{ workspace.slug }}/upload" class="btn btn-primary">Enviar meu PDF</a>
+      </div>
+    </div>
+  </section>
+  {% endif %}
+
+  {% if user and workspace.owner_id and user.id == workspace.owner_id %}
+  <section class="panel" id="privacyPanel">
+    <div class="panel-actions" style="justify-content:space-between;">
+      <div>
+        <h2 style="margin:0;">Privacidade do workspace</h2>
+        <p class="privacy-copy" id="privacyStatus">{% if workspace.has_password %}Este workspace está protegido por senha. Só entra quem souber a senha.{% else %}Este workspace está aberto: qualquer pessoa com o link entra.{% endif %}</p>
+      </div>
+    </div>
+    <div class="privacy-form">
+      <div class="privacy-grid">
+        <div class="privacy-field">
+          <label for="privacyPassword">Nova senha</label>
+          <input type="password" id="privacyPassword" placeholder="mínimo de 8 caracteres" autocomplete="new-password">
+        </div>
+        <div class="privacy-field">
+          <label for="privacyPasswordConfirm">Confirmar nova senha</label>
+          <input type="password" id="privacyPasswordConfirm" placeholder="repita a senha" autocomplete="new-password">
+        </div>
+      </div>
+      <div class="privacy-actions">
+        <button class="btn btn-primary" type="button" id="btnSavePrivacy">Salvar senha</button>
+        <button class="btn btn-danger" type="button" id="btnRemovePrivacy"{% if not workspace.has_password %} hidden{% endif %}>Remover senha</button>
       </div>
     </div>
   </section>

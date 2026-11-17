@@ -97,10 +97,14 @@ function toast(mensagem, erro) {
     }
 }
 
+const SLUG_MAX_LEN = 40;
+
 function slugify(text) {
     return String(text || "").toString().toLowerCase().trim()
         .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
         .replace(/[^\w\s-]/g, "")
         .replace(/[\s_-]+/g, "-")
-        .replace(/^-+|-+$/g, "");
+        .replace(/^-+|-+$/g, "")
+        .slice(0, SLUG_MAX_LEN)
+        .replace(/-+$/g, "");
 }

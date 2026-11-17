@@ -30,7 +30,22 @@ def test_create_workspace(session):
 def test_create_workspace_duplicate_slug(session):
     create_workspace("CC")
     ws2 = create_workspace("CC")
-    assert ws2.slug == "cc-1"
+    assert ws2 is None
+    assert get_workspace("cc") is not None
+
+
+def test_create_workspace_slug_explicito(session):
+    ws = create_workspace("Ciência da Computação", slug="minha-equipe")
+    assert ws.slug == "minha-equipe"
+    assert ws.name == "Ciência da Computação"
+
+
+def test_create_workspace_slug_reservado(session):
+    assert create_workspace("API", slug="api") is None
+
+
+def test_create_workspace_slug_vazio(session):
+    assert create_workspace("!!!") is None
 
 
 def test_create_workspace_with_password(session):
@@ -136,6 +151,8 @@ def test_slugify():
     assert slugify("  Hello   World  ") == "hello-world"
     assert slugify("A-B-C") == "a-b-c"
     assert slugify("special!!!chars???") == "specialchars"
+    assert slugify("minha_equipe") == "minha-equipe"
+    assert len(slugify("a" * 100)) == 40
 
 
 class TestUser:
