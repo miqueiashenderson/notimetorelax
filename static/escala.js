@@ -27,6 +27,10 @@ try {
 function saveExpandedTeams(){
   try { localStorage.setItem(EXPANDED_TEAMS_KEY, JSON.stringify(Array.from(EXPANDED_TEAMS))); } catch(_) {}
 }
+function textoNomeEquipe(valor){
+  const texto = valor == null ? '' : String(valor);
+  return texto.replace(/\\r?\\n/g, '\n');
+}
 let SCHEDULE = DADOS_ESCALA.schedule || [];
 const USER = DADOS_ESCALA.user;
 const IS_OWNER = DADOS_ESCALA.is_owner;
@@ -229,7 +233,8 @@ function renderTeams(){
     dot.style.background = t.color;
     const nm = document.createElement('span');
     nm.className = 'team-name';
-    nm.textContent = t.name;
+    nm.textContent = textoNomeEquipe(t.name);
+    nm.title = String(t.name || '');
     head.append(dot, nm);
     if(mine){
       const badge = document.createElement('span');
