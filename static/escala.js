@@ -263,18 +263,23 @@ function renderTeams(){
         row.appendChild(tag);
       }
       if(canManageTeam(t.id)){
+        const actions = document.createElement('span');
+        actions.className = 'team-member-actions';
         if(IS_ADMIN){
           const lb = document.createElement('button');
           lb.className = 'mini-btn';
+          lb.type = 'button';
           lb.textContent = m.is_leader ? 'remover líder' : 'tornar líder';
           lb.onclick = () => setLeader(t.id, m.member_id, !m.is_leader);
-          row.appendChild(lb);
+          actions.appendChild(lb);
         }
         const rm = document.createElement('button');
         rm.className = 'mini-btn danger';
+        rm.type = 'button';
         rm.textContent = 'remover';
         rm.onclick = () => removeMemberFromTeam(t.id, m.member_id, m.name);
-        row.appendChild(rm);
+        actions.appendChild(rm);
+        row.appendChild(actions);
       }
       list.appendChild(row);
     });
