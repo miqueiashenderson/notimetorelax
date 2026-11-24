@@ -408,6 +408,13 @@
   .member-picker-footer{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
   .member-picker-count{font-size:12px;color:var(--dim);margin-right:auto;}
 
+  /* Responsáveis múltiplos no modal de tarefa */
+  .assignee-pick{display:flex;flex-direction:column;gap:4px;max-height:180px;overflow:auto;padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--bg-2);}
+  .assignee-pick-item{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:5px;cursor:pointer;font-size:12.5px;}
+  .assignee-pick-item:hover{background:var(--surface-2);}
+  .assignee-pick-item input{margin:0;}
+  .assignee-pick-empty{padding:10px;font-size:12px;color:var(--dim);}
+
   /* Checklist e Links no Modal */
   .checklist-item{display:flex;align-items:center;gap:8px;padding:4px 0;}
   .checklist-item.done span{text-decoration:line-through;color:var(--dim);}

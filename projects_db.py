@@ -10,7 +10,7 @@ import unicodedata
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlparse
 
-from sqlalchemy import Integer, case, func, or_
+from sqlalchemy import Integer, case, exists, func, or_
 from sqlalchemy.orm import Session
 
 from database import CORES, Member, ScheduleEntry, Team, TeamMember, User, get_engine
@@ -33,6 +33,7 @@ from models_projects import (
     Task,
     TaskDependency,
     TaskLabel,
+    TaskAssignee,
     TaskLink,
     TimeEntry,
     Watcher,
@@ -213,7 +214,7 @@ def delete_workspace_data(workspace_id: int, sess=None):
             .all()
         ]
     if tarefa_ids:
-        for modelo in (Comment, TaskLink, ChecklistItem, TaskLabel, Watcher, TimeEntry):
+        for modelo in (Comment, TaskLink, ChecklistItem, TaskLabel, TaskAssignee, Watcher, TimeEntry):
             sess.query(modelo).filter(modelo.task_id.in_(tarefa_ids)).delete(
                 synchronize_session=False
             )
@@ -279,6 +280,9 @@ def remove_member_references(member_id: int, sess=None):
     )
     sess.query(Task).filter_by(assignee_member_id=member_id).update(
         {Task.assignee_member_id: None}, synchronize_session=False
+    )
+    sess.query(TaskAssignee).filter_by(member_id=member_id).delete(
+        synchronize_session=False
     )
 
 
@@ -1019,7 +1023,7 @@ def delete_project(project_id: int, workspace_id: int, actor_user_id=None):
             return False
         tarefas = [t.id for t in sess.query(Task.id).filter_by(project_id=project_id).all()]
         if tarefas:
-            for modelo in (Comment, TaskLink, ChecklistItem, TaskLabel, Watcher):
+            for modelo in (Comment, TaskLink, ChecklistItem, TaskLabel, TaskAssignee, Watcher):
                 sess.query(modelo).filter(modelo.task_id.in_(tarefas)).delete(
                     synchronize_session=False
                 )
@@ -1404,12 +1408,20 @@ def _contexto(sess, workspace_id: int):
 def _registros_tarefas(sess, tarefas):
     ids = [t.id for t in tarefas]
     if not ids:
-        return {}, {}, {}, {}, {}
+        return {}, {}, {}, {}, {}, {}
     labels_por_tarefa: dict[int, list] = {}
     for vinculo in (
         sess.query(TaskLabel).filter(TaskLabel.task_id.in_(ids)).all()
     ):
         labels_por_tarefa.setdefault(vinculo.task_id, []).append(vinculo.label_id)
+    assignees_por_tarefa: dict[int, list[int]] = {}
+    for vinculo in (
+        sess.query(TaskAssignee)
+        .filter(TaskAssignee.task_id.in_(ids))
+        .order_by(TaskAssignee.id)
+        .all()
+    ):
+        assignees_por_tarefa.setdefault(vinculo.task_id, []).append(vinculo.member_id)
     checklist = {
         linha[0]: (int(linha[1] or 0), int(linha[2] or 0))
         for linha in sess.query(
@@ -1442,22 +1454,36 @@ def _registros_tarefas(sess, tarefas):
         .group_by(ScheduleEntry.task_id)
         .all()
     }
-    return labels_por_tarefa, checklist, comentarios, links, blocos
+    return labels_por_tarefa, assignees_por_tarefa, checklist, comentarios, links, blocos
+
+
+def _ids_responsaveis_tarefa(tarefa, assignees_por_tarefa):
+    ids = list(dict.fromkeys(assignees_por_tarefa.get(tarefa.id, [])))
+    if not ids and tarefa.assignee_member_id:
+        ids = [tarefa.assignee_member_id]
+    return [mid for mid in ids if isinstance(mid, int)]
 
 
 def tarefas_payload(sess, tarefas, membros, times, labels):
-    labels_por_tarefa, checklist, comentarios, links, blocos = _registros_tarefas(sess, tarefas)
+    labels_por_tarefa, assignees_por_tarefa, checklist, comentarios, links, blocos = _registros_tarefas(sess, tarefas)
     saida = []
     for tarefa in tarefas:
         dados = tarefa.to_dict()
         dados["labels"] = [
             labels[lid] for lid in labels_por_tarefa.get(tarefa.id, []) if lid in labels
         ]
+        ids_membros = _ids_responsaveis_tarefa(tarefa, assignees_por_tarefa)
+        dados["assignees"] = [
+            {"type": "member", **membros[mid]} for mid in ids_membros if mid in membros
+        ]
+        dados["assignee_member_ids"] = [a["id"] for a in dados["assignees"]]
         dados["assignee"] = None
-        if tarefa.assignee_member_id and tarefa.assignee_member_id in membros:
-            dados["assignee"] = {"type": "member", **membros[tarefa.assignee_member_id]}
+        if dados["assignees"]:
+            dados["assignee"] = dados["assignees"][0]
         elif tarefa.assignee_team_id and tarefa.assignee_team_id in times:
             dados["assignee"] = {"type": "team", **times[tarefa.assignee_team_id]}
+        # compat: mantém assignee_member_id como primeiro responsável
+        dados["assignee_member_id"] = dados["assignee_member_ids"][0] if dados["assignee_member_ids"] else None
         total_check, done_check = checklist.get(tarefa.id, (0, 0))
         dados["checklist_total"] = total_check
         dados["checklist_done"] = done_check
@@ -1545,6 +1571,52 @@ def _validar_responsavel(sess, workspace_id, member_id, team_id):
     return membro, time, None
 
 
+def _validar_responsaveis_multi(sess, workspace_id, member_ids):
+    """Valida uma lista de responsáveis. Retorna (membros, erro)."""
+    if member_ids is None:
+        return [], None
+    if not isinstance(member_ids, list):
+        return [], "Responsáveis inválidos."
+    ids = []
+    for member_id in member_ids:
+        if not isinstance(member_id, int) or isinstance(member_id, bool):
+            return [], "Responsável inválido."
+        if member_id not in ids:
+            ids.append(member_id)
+    if not ids:
+        return [], None
+    encontrados = (
+        sess.query(Member)
+        .filter(Member.workspace_id == workspace_id, Member.id.in_(ids))
+        .all()
+    )
+    if len(encontrados) != len(ids):
+        return [], "Responsável não encontrado."
+    por_id = {m.id: m for m in encontrados}
+    return [por_id[member_id] for member_id in ids], None
+
+
+def _sincronizar_responsaveis(sess, task_id: int, membros):
+    sess.query(TaskAssignee).filter_by(task_id=task_id).delete(
+        synchronize_session=False
+    )
+    for membro in membros:
+        sess.add(TaskAssignee(task_id=task_id, member_id=membro.id))
+
+
+def _ids_membros_responsaveis(sess, tarefa):
+    ids = [
+        row[0]
+        for row in sess.query(TaskAssignee.member_id)
+        .filter(TaskAssignee.task_id == tarefa.id)
+        .order_by(TaskAssignee.id)
+        .all()
+    ]
+    if not ids and tarefa.assignee_member_id:
+        ids = [tarefa.assignee_member_id]
+    return ids
+
+
 def _proxima_posicao(sess, project_id: int, column_id):
     filtro = Task.column_id.is_(None) if column_id is None else Task.column_id == column_id
     ultima = (
@@ -1556,14 +1628,19 @@ def _proxima_posicao(sess, project_id: int, column_id):
     return (ultima or 0) + POSITION_STEP
 
 
-def _notificar_responsavel(sess, workspace_id, tarefa, titulo, tipo):
-    if tarefa.assignee_member_id:
-        membro = sess.query(Member).filter_by(id=tarefa.assignee_member_id).first()
-        if membro and membro.user_id:
-            _notificar(
-                sess, workspace_id, membro.user_id, tipo,
-                {"task_id": tarefa.id, "title": tarefa.title, "message": titulo},
-            )
+def _notificar_responsavel(sess, workspace_id, tarefa, titulo, tipo, membros=None):
+    if membros is None:
+        ids = _ids_membros_responsaveis(sess, tarefa)
+        membros = (
+            sess.query(Member).filter(Member.id.in_(ids)).all() if ids else []
+        )
+    if membros:
+        for membro in membros:
+            if membro.user_id:
+                _notificar(
+                    sess, workspace_id, membro.user_id, tipo,
+                    {"task_id": tarefa.id, "title": tarefa.title, "message": titulo},
+                )
     elif tarefa.assignee_team_id:
         for (user_id,) in _membros_do_time(sess, tarefa.assignee_team_id):
             if user_id:
@@ -1574,17 +1651,17 @@ def _notificar_responsavel(sess, workspace_id, tarefa, titulo, tipo):
 
 
 def _emails_do_responsavel(sess, tarefa) -> list[str]:
-    """Obtém os e-mails dos responsáveis individuais ou da equipe."""
+    """Obtém os e-mails de todos os responsáveis individuais ou da equipe."""
     emails = []
-    if tarefa.assignee_member_id:
-        email = (
+    ids = _ids_membros_responsaveis(sess, tarefa)
+    if ids:
+        rows = (
             sess.query(User.google_email)
             .join(Member, Member.user_id == User.id)
-            .filter(Member.id == tarefa.assignee_member_id, User.google_email.isnot(None))
-            .scalar()
+            .filter(Member.id.in_(ids), User.google_email.isnot(None))
+            .all()
         )
-        if email:
-            emails.append(email)
+        emails = [row[0] for row in rows if row[0]]
     elif tarefa.assignee_team_id:
         rows = (
             sess.query(User.google_email)
@@ -1663,11 +1740,21 @@ def create_task(project_id: int, workspace_id: int, data: dict, actor_user_id=No
         pai = _validar_tarefa_pai(sess, project_id, None, parent_task_id)
         if pai is False:
             return None, "Tarefa pai inválida."
-        membro, time, erro = _validar_responsavel(
-            sess, workspace_id, data.get("assignee_member_id"), data.get("assignee_team_id")
-        )
-        if erro:
-            return None, erro
+        membros_multi = []
+        usar_multi = "assignee_member_ids" in data
+        membro = time = None
+        if usar_multi:
+            membros_multi, erro = _validar_responsaveis_multi(
+                sess, workspace_id, data.get("assignee_member_ids")
+            )
+            if erro:
+                return None, erro
+        else:
+            membro, time, erro = _validar_responsavel(
+                sess, workspace_id, data.get("assignee_member_id"), data.get("assignee_team_id")
+            )
+            if erro:
+                return None, erro
 
         prioridade = data.get("priority", "media")
         if prioridade not in PRIORITIES:
@@ -1688,8 +1775,8 @@ def create_task(project_id: int, workspace_id: int, data: dict, actor_user_id=No
             title=titulo,
             description=_texto_longo(data.get("description")),
             priority=prioridade,
-            assignee_member_id=membro.id if membro else None,
-            assignee_team_id=time.id if time else None,
+            assignee_member_id=None if usar_multi else (membro.id if membro else None),
+            assignee_team_id=None if usar_multi else (time.id if time else None),
             due_date=vencimento,
             start_date=inicio,
             estimate=estimativa,
@@ -1699,12 +1786,18 @@ def create_task(project_id: int, workspace_id: int, data: dict, actor_user_id=No
         )
         sess.add(tarefa)
         sess.flush()
+        if usar_multi:
+            _sincronizar_responsaveis(sess, tarefa.id, membros_multi)
+            sess.flush()
         _aplicar_automacoes(sess, workspace_id, tarefa)
         _registrar_atividade(
             sess, workspace_id, project_id, actor_user_id, "task", tarefa.id,
             "task.created", {"title": tarefa.title},
         )
-        _notificar_responsavel(sess, workspace_id, tarefa, f"Você recebeu a tarefa “{tarefa.title}”.", "assignment")
+        _notificar_responsavel(
+            sess, workspace_id, tarefa, f"Você recebeu a tarefa “{tarefa.title}”.", "assignment",
+            membros=membros_multi if usar_multi else None,
+        )
         sess.commit()
         sess.refresh(tarefa)
         _notificar_email_atribuicao(sess, tarefa)
@@ -1841,12 +1934,23 @@ def _aplicar_filtros(sess, query, workspace_id, filtros):
     if not filtros:
         return query
     if filtros.get("assignee_type") == "member" and isinstance(filtros.get("assignee_id"), int):
-        query = query.filter(Task.assignee_member_id == filtros["assignee_id"])
+        member_id = filtros["assignee_id"]
+        query = query.filter(
+            or_(
+                Task.assignee_member_id == member_id,
+                exists().where(
+                    (TaskAssignee.task_id == Task.id)
+                    & (TaskAssignee.member_id == member_id)
+                ),
+            )
+        )
     elif filtros.get("assignee_type") == "team" and isinstance(filtros.get("assignee_id"), int):
         query = query.filter(Task.assignee_team_id == filtros["assignee_id"])
     elif filtros.get("assignee_type") == "none":
         query = query.filter(
-            Task.assignee_member_id.is_(None), Task.assignee_team_id.is_(None)
+            Task.assignee_member_id.is_(None),
+            Task.assignee_team_id.is_(None),
+            ~exists().where(TaskAssignee.task_id == Task.id),
         )
     if isinstance(filtros.get("label_id"), int):
         query = query.join(TaskLabel, TaskLabel.task_id == Task.id).filter(
@@ -2136,8 +2240,30 @@ def update_task(task_id: int, workspace_id: int, data: dict, actor_user_id=None)
             tarefa.parent_task_id = pai.id if pai else None
             alterados["parent_task_id"] = tarefa.parent_task_id
 
-        atribuido_antes = (tarefa.assignee_member_id, tarefa.assignee_team_id)
-        if "assignee_member_id" in data or "assignee_team_id" in data:
+        atribuido_antes = (
+            tuple(_ids_membros_responsaveis(sess, tarefa)),
+            tarefa.assignee_team_id,
+        )
+        enviar_email_atribuicao = False
+        if "assignee_member_ids" in data:
+            membros_multi, erro = _validar_responsaveis_multi(
+                sess, workspace_id, data.get("assignee_member_ids")
+            )
+            if erro:
+                return None, erro
+            tarefa.assignee_member_id = None
+            tarefa.assignee_team_id = None
+            _sincronizar_responsaveis(sess, tarefa.id, membros_multi)
+            sess.flush()
+            alterados["assignee"] = ", ".join(m.name for m in membros_multi) or None
+            _notificar_responsavel(
+                sess, workspace_id, tarefa,
+                f"A tarefa “{tarefa.title}” foi atribuída a você.", "assignment",
+                membros=membros_multi,
+            )
+            atribuido_depois = (tuple(m.id for m in membros_multi), None)
+            enviar_email_atribuicao = atribuido_depois != atribuido_antes
+        elif "assignee_member_id" in data or "assignee_team_id" in data:
             membro, time, erro = _validar_responsavel(
                 sess, workspace_id,
                 data.get("assignee_member_id") if "assignee_member_id" in data else None,
@@ -2147,18 +2273,15 @@ def update_task(task_id: int, workspace_id: int, data: dict, actor_user_id=None)
                 return None, erro
             tarefa.assignee_member_id = membro.id if membro else None
             tarefa.assignee_team_id = time.id if time else None
+            _sincronizar_responsaveis(sess, tarefa.id, [])
+            sess.flush()
             alterados["assignee"] = membro.name if membro else (time.name if time else None)
             _notificar_responsavel(
                 sess, workspace_id, tarefa,
                 f"A tarefa “{tarefa.title}” foi atribuída a você.", "assignment",
             )
-            atribuido_depois = (tarefa.assignee_member_id, tarefa.assignee_team_id)
-            if atribuido_depois != atribuido_antes:
-                enviar_email_atribuicao = True
-            else:
-                enviar_email_atribuicao = False
-        else:
-            enviar_email_atribuicao = False
+            atribuido_depois = (tuple(_ids_membros_responsaveis(sess, tarefa)), tarefa.assignee_team_id)
+            enviar_email_atribuicao = atribuido_depois != atribuido_antes
 
         if "archived" in data:
             tarefa.archived_at = _agora() if data.get("archived") else None
@@ -2218,7 +2341,17 @@ def bulk_update_tasks(task_ids: list[int], workspace_id: int, data: dict, actor_
                         erro = "Sprint inválida para uma das tarefas."
                     else:
                         tarefa.sprint_id = sprint.id if sprint else None
-                if erro is None and ("assignee_member_id" in data or "assignee_team_id" in data):
+                if erro is None and "assignee_member_ids" in data:
+                    membros_multi, validacao = _validar_responsaveis_multi(
+                        sess, workspace_id, data.get("assignee_member_ids")
+                    )
+                    if validacao:
+                        erro = validacao
+                    else:
+                        tarefa.assignee_member_id = None
+                        tarefa.assignee_team_id = None
+                        _sincronizar_responsaveis(sess, tarefa.id, membros_multi)
+                elif erro is None and ("assignee_member_id" in data or "assignee_team_id" in data):
                     membro, time, validacao = _validar_responsavel(
                         sess,
                         workspace_id,
@@ -2230,6 +2363,7 @@ def bulk_update_tasks(task_ids: list[int], workspace_id: int, data: dict, actor_
                     else:
                         tarefa.assignee_member_id = membro.id if membro else None
                         tarefa.assignee_team_id = time.id if time else None
+                        _sincronizar_responsaveis(sess, tarefa.id, [])
                 if erro is None:
                     tarefa.version += 1
                     tarefa.updated_at = _agora()
@@ -2261,7 +2395,7 @@ def delete_task(task_id: int, workspace_id: int, actor_user_id=None):
         )
         if not tarefa:
             return False
-        for modelo in (Comment, TaskLink, ChecklistItem, TaskLabel, Watcher, TimeEntry):
+        for modelo in (Comment, TaskLink, ChecklistItem, TaskLabel, TaskAssignee, Watcher, TimeEntry):
             sess.query(modelo).filter(modelo.task_id == task_id).delete(
                 synchronize_session=False
             )
@@ -2870,12 +3004,10 @@ def get_project_metrics(project_id: int, workspace_id: int, days: int = 14):
 
         carga = {}
         for tarefa in abertas:
-            chave = None
-            if tarefa.assignee_member_id:
-                chave = ("member", tarefa.assignee_member_id)
-            elif tarefa.assignee_team_id:
-                chave = ("team", tarefa.assignee_team_id)
-            if chave:
+            chaves = [("member", mid) for mid in _ids_membros_responsaveis(sess, tarefa)]
+            if not chaves and tarefa.assignee_team_id:
+                chaves = [("team", tarefa.assignee_team_id)]
+            for chave in chaves:
                 dados = carga.setdefault(chave, {"count": 0, "estimate": 0.0})
                 dados["count"] += 1
                 dados["estimate"] += float(tarefa.estimate or 0)
@@ -2980,14 +3112,16 @@ def get_workspace_dashboard_metrics(workspace_id: int):
 
         # Processamento das tarefas
         for t in tarefas:
-            m_id = t.assignee_member_id
+            ids_membros = _ids_membros_responsaveis(sess, t)
             est = float(t.estimate or 0)
             is_done = bool(t.completed_at)
             is_overdue = not is_done and bool(t.due_date and t.due_date < hoje)
             done_on_time = is_done and (not t.due_date or (t.completed_at[:10] <= t.due_date))
 
-            # Por membro
-            if m_id and m_id in member_stats:
+            # Por membro (uma tarefa pode ter vários responsáveis)
+            for m_id in ids_membros:
+                if m_id not in member_stats:
+                    continue
                 st = member_stats[m_id]
                 st["total"] += 1
                 if is_done:

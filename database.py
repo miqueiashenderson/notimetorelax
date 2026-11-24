@@ -1296,6 +1296,7 @@ from models_projects import (  # noqa: E402,F401
     SpaceMember,
     Sprint,
     Task,
+    TaskAssignee,
     TaskDependency,
     TaskLabel,
     TaskLink,

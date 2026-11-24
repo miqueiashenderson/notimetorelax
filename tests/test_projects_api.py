@@ -164,6 +164,106 @@ class TestTarefas:
         assert pessoa["assignee"]["type"] == "member"
         assert equipe["assignee"]["type"] == "team"
 
+    def test_multiplos_responsaveis_criacao(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        resp = _criar_tarefa(
+            client, workspace.slug, projeto["id"],
+            title="Tarefa compartilhada",
+            assignee_member_ids=[members[0].id, members[1].id],
+        )
+        assert resp.status_code == 200, resp.text
+        dados = resp.json()
+        assert set(dados["assignee_member_ids"]) == {members[0].id, members[1].id}
+        assert [a["name"] for a in dados["assignees"]] == ["Alice", "Bob"]
+        assert dados["assignee"]["name"] == "Alice"
+        assert dados["assignee_member_id"] == members[0].id
+        assert dados["assignee_team_id"] is None
+
+    def test_multiplos_responsaveis_atualizacao(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        tarefa = _criar_tarefa(
+            client, workspace.slug, projeto["id"],
+            assignee_member_id=members[0].id,
+        ).json()
+        atualizada = client.patch(
+            f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}",
+            json={
+                "title": tarefa["title"],
+                "assignee_member_ids": [members[1].id, members[0].id],
+                "version": tarefa["version"],
+            },
+        )
+        assert atualizada.status_code == 200, atualizada.text
+        dados = atualizada.json()
+        assert set(dados["assignee_member_ids"]) == {members[0].id, members[1].id}
+        assert dados["assignee_member_id"] == members[1].id
+
+        limpa = client.patch(
+            f"/api/workspace/{workspace.slug}/tasks/{tarefa['id']}",
+            json={
+                "title": dados["title"],
+                "assignee_member_ids": [],
+                "version": dados["version"],
+            },
+        )
+        assert limpa.status_code == 200, limpa.text
+        assert limpa.json()["assignees"] == []
+        assert limpa.json()["assignee"] is None
+
+    def test_multiplos_responsaveis_filtro(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        _criar_tarefa(
+            client, workspace.slug, projeto["id"],
+            title="Ambos",
+            assignee_member_ids=[members[0].id, members[1].id],
+        )
+        _criar_tarefa(
+            client, workspace.slug, projeto["id"],
+            title="Só Alice",
+            assignee_member_id=members[0].id,
+        )
+        _criar_tarefa(client, workspace.slug, projeto["id"], title="Sem responsável")
+
+        base = f"/api/workspace/{workspace.slug}/projects/{projeto['id']}/backlog"
+        por_bob = client.get(
+            base, params={"assignee_type": "member", "assignee_id": members[1].id}
+        ).json()
+        assert [t["title"] for t in por_bob["tasks"]] == ["Ambos"]
+
+        por_alice = client.get(
+            base, params={"assignee_type": "member", "assignee_id": members[0].id}
+        ).json()
+        assert sorted(t["title"] for t in por_alice["tasks"]) == ["Ambos", "Só Alice"]
+
+        sem_responsavel = client.get(
+            base, params={"assignee_type": "none"}
+        ).json()
+        assert [t["title"] for t in sem_responsavel["tasks"]] == ["Sem responsável"]
+
+    def test_multiplos_responsaveis_invalidos(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        resp = _criar_tarefa(
+            client, workspace.slug, projeto["id"],
+            assignee_member_ids=[members[0].id, 999999],
+        )
+        assert resp.status_code == 400
+        assert "não encontrado" in resp.json()["erro"].lower()
+
+        resp = _criar_tarefa(
+            client, workspace.slug, projeto["id"],
+            assignee_member_ids="Alice",
+        )
+        assert resp.status_code == 400
+
+    def test_payload_legado_continua_com_um_responsavel(self, client, workspace, members):
+        projeto = _projeto(client, workspace.slug)
+        tarefa = _criar_tarefa(
+            client, workspace.slug, projeto["id"],
+            assignee_member_id=members[0].id,
+        ).json()
+        assert tarefa["assignee_member_ids"] == [members[0].id]
+        assert [a["name"] for a in tarefa["assignees"]] == ["Alice"]
+
     def test_move_card_e_conclui_na_coluna_final(self, client, workspace, members):
         projeto = _projeto(client, workspace.slug)
         colunas = _colunas(client, workspace.slug, projeto["id"])

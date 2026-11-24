@@ -1431,15 +1431,58 @@ function renderBoard() {
   atualizarIndicadorRolagem();
 }
 
+function comoArray(valor) {
+  let resultado = [];
+  if (Array.isArray(valor)) resultado = valor;
+  return resultado;
+}
+
+function responsaveisDaTarefa(t) {
+  const lista = [];
+  const vistos = new Set();
+  const candidatos = comoArray(t.assignees).concat(
+    comoArray(t.assignee_member_ids).map(id => ({ type: 'member', id: id, name: 'Pessoa #' + id }))
+  );
+  if (t.assignee && t.assignee.type === 'member') candidatos.push(t.assignee);
+  candidatos.forEach(item => {
+    if (item && item.type === 'member' && item.id != null && !vistos.has(item.id)) {
+      vistos.add(item.id);
+      lista.push(item);
+    }
+  });
+  return lista;
+}
+
+function htmlResponsaveis(t) {
+  let html = '';
+  const pessoas = responsaveisDaTarefa(t);
+  if (pessoas.length) {
+    html = pessoas.map(a =>
+      '<span class="chip chip-assignee" title="Responsável">' + esc(a.name || ('#' + a.id)) + '</span>'
+    ).join('');
+  } else if (t.assignee && t.assignee.type === 'team') {
+    html = '<span class="chip chip-assignee" title="Responsável (equipe)">' + esc(t.assignee.name) + '</span>';
+  }
+  return html;
+}
+
+function textoResponsaveis(t) {
+  let texto = 'Sem responsável';
+  const pessoas = responsaveisDaTarefa(t);
+  if (pessoas.length) {
+    texto = pessoas.map(a => a.name || ('#' + a.id)).join(', ');
+  } else if (t.assignee && t.assignee.type === 'team') {
+    texto = t.assignee.name;
+  }
+  return texto;
+}
+
 function renderCard(t) {
   const pMeta = PRIORITY_META[t.priority] || PRIORITY_META.media;
   const dot = '<span class="priority-dot" style="background:' + pMeta.color + '" title="Prioridade ' + esc(pMeta.label) + '"></span>';
   const doneClass = t.completed_at ? ' done' : '';
 
-  let meta = '';
-  if (t.assignee) {
-    meta += '<span class="chip chip-assignee">' + esc(t.assignee.name) + '</span>';
-  }
+  let meta = htmlResponsaveis(t);
   if (t.labels && t.labels.length) {
     meta += t.labels.map(l =>
       '<span class="chip chip-label" style="color:' + esc(l.color) + '">' + esc(l.name) + '</span>'
@@ -1504,7 +1547,7 @@ function renderBacklog() {
       list.innerHTML = BACKLOG.map(t => {
         const pMeta = PRIORITY_META[t.priority] || PRIORITY_META.media;
         const dot = '<span class="priority-dot" style="background:' + pMeta.color + '"></span>';
-        const resp = t.assignee ? '<span class="chip chip-assignee">' + esc(t.assignee.name) + '</span>' : '';
+        const resp = htmlResponsaveis(t);
         const prazo = t.due_date
           ? '<span class="due' + (t.overdue ? ' overdue' : '') + '">' + svgIcon('calendar', 12) + ' ' + fmtDate(t.due_date) + '</span>'
           : '';
@@ -1558,8 +1601,7 @@ function renderTaskList() {
       let prazo = '—';
       if (tarefa.due_date) prazo = fmtDate(tarefa.due_date);
       if (tarefa.overdue) prazo = 'Atrasada · ' + prazo;
-      let responsavel = 'Sem responsável';
-      if (tarefa.assignee) responsavel = tarefa.assignee.name;
+      const responsavel = textoResponsaveis(tarefa);
       return '<div class="task-list-row">' +
         '<input type="checkbox" class="task-list-check" data-select-task="' + tarefa.id + '"' + (SELECTED_TASK_IDS.has(tarefa.id) ? ' checked' : '') + ' aria-label="Selecionar ' + esc(tarefa.title) + '">' +
         '<button type="button" class="task-list-title" data-open-task="' + tarefa.id + '" title="' + esc(tarefa.title) + '">' + esc(tarefa.title) + '</button>' +
@@ -1922,23 +1964,34 @@ function renderTaskModal() {
   }
   let tipo = 'none';
   if (t.assignee_team_id) tipo = 'team';
-  else if (t.assignee_member_id) tipo = 'member';
+  else if ((t.assignee_member_ids || []).length || t.assignee_member_id) tipo = 'member';
   const pessoas = membrosProjetoRelevantes();
   const pessoasIds = new Set(pessoas.map(m => m.id));
-  if (t.assignee_member_id && !pessoasIds.has(t.assignee_member_id)) {
-    const atual = MEMBERS.find(m => m.id === t.assignee_member_id);
-    if (atual) pessoas.push({ id: atual.id, name: atual.name, color: atual.color, total: atual.total });
-    else if (t.assignee && t.assignee.name) pessoas.push({ id: t.assignee_member_id, name: t.assignee.name });
-  }
-  const membrosOpt = pessoas.map(m => {
+  const selecionados = new Set(t.assignee_member_ids || []);
+  if (t.assignee_member_id) selecionados.add(t.assignee_member_id);
+  (t.assignees || []).forEach(a => {
+    if (a && a.type === 'member') selecionados.add(a.id);
+  });
+  selecionados.forEach(id => {
+    if (!pessoasIds.has(id)) {
+      const atual = MEMBERS.find(m => m.id === id);
+      if (atual) pessoas.push({ id: atual.id, name: atual.name, color: atual.color, total: atual.total });
+      else {
+        const info = (t.assignees || []).find(a => a && a.type === 'member' && a.id === id);
+        if (info) pessoas.push({ id: info.id, name: info.name, color: info.color });
+      }
+    }
+  });
+  const membrosPick = pessoas.map(m => {
     let dispInfo = '';
     if (m.total != null) {
-      dispInfo = ' (' + m.total + 'h livres/sem)';
+      dispInfo = ' <small style="color:var(--dim);">' + m.total + 'h livres/sem</small>';
     }
-    let selected = '';
-    if (m.id === t.assignee_member_id) selected = ' selected';
-    return '<option value="' + m.id + '"' + selected + '>' + esc(m.name) + dispInfo + '</option>';
-  }).join('');
+    const marcado = selecionados.has(m.id) ? ' checked' : '';
+    return '<label class="assignee-pick-item">' +
+      '<input type="checkbox" class="assignee-check" value="' + m.id + '"' + marcado + '>' +
+      '<span>' + esc(m.name) + '</span>' + dispInfo + '</label>';
+  }).join('') || '<div class="assignee-pick-empty">Nenhuma pessoa relevante neste projeto.</div>';
   const timesOpt = TEAMS.map(time =>
     '<option value="' + time.id + '"' + (time.id === t.assignee_team_id ? ' selected' : '') + '>' + esc(time.name) + '</option>'
   ).join('');
@@ -2071,15 +2124,14 @@ function renderTaskModal() {
       '</div>' +
       '<div class="form-grid">' +
         '<label class="field">Prioridade<select id="tPriority">' + prioridadeOptions + '</select></label>' +
-        '<label class="field">Responsável<select id="tAssigneeType">' +
+        '<label class="field">Responsáveis<select id="tAssigneeType">' +
           '<option value="none"' + (tipo === 'none' ? ' selected' : '') + '>Ninguém</option>' +
-          '<option value="member"' + (tipo === 'member' ? ' selected' : '') + '>Pessoa do projeto</option>' +
+          '<option value="member"' + (tipo === 'member' ? ' selected' : '') + '>Pessoas do projeto</option>' +
           (tipo === 'team' ? '<option value="team" selected>Equipe de escala (legado)</option>' : '') +
         '</select></label>' +
       '</div>' +
       '<div class="form-grid">' +
-        '<label class="field" id="wrapMember"' + (tipo === 'member' ? '' : ' hidden') + '>Pessoa do projeto<select id="tMember">' +
-          '<option value="">Selecione</option>' + membrosOpt + '</select></label>' +
+        '<label class="field" id="wrapMember"' + (tipo === 'member' ? '' : ' hidden') + ' style="grid-column:1/-1;">Pessoas do projeto<div class="assignee-pick" id="tMembersPick">' + membrosPick + '</div></label>' +
         '<label class="field" id="wrapTeam"' + (tipo === 'team' ? '' : ' hidden') + '>Equipe de escala (legado)<select id="tTeam">' +
           '<option value="">Selecione</option>' + timesOpt + '</select></label>' +
         '<label class="field" style="grid-column:1/-1;">Prazo final (Data de término)<input id="tDue" type="date" value="' + esc(t.due_date || '') + '"></label>' +
@@ -2122,19 +2174,27 @@ function coletarCamposTarefa() {
   const tipo = $('tAssigneeType') ? $('tAssigneeType').value : 'none';
   const labelIds = [];
   document.querySelectorAll('.label-check:checked').forEach(el => labelIds.push(Number(el.value)));
-  return {
+  const memberIds = [];
+  document.querySelectorAll('.assignee-check:checked').forEach(el => memberIds.push(Number(el.value)));
+  const dados = {
     title: $('tTitle') ? $('tTitle').value : '',
     description: $('tDescription') ? $('tDescription').value : '',
     column_id: $('tColumn') && $('tColumn').value !== '' ? Number($('tColumn').value) : null,
     sprint_id: $('tSprint') && $('tSprint').value !== '' ? Number($('tSprint').value) : null,
     priority: $('tPriority') ? $('tPriority').value : 'media',
-    assignee_member_id: tipo === 'member' && $('tMember') && $('tMember').value !== '' ? Number($('tMember').value) : null,
-    assignee_team_id: tipo === 'team' && $('tTeam') && $('tTeam').value !== '' ? Number($('tTeam').value) : null,
     due_date: toIsoDate($('tDue') ? $('tDue').value : ''),
     parent_task_id: $('tParent') && $('tParent').value !== '' ? Number($('tParent').value) : null,
     label_ids: labelIds,
     version: t.version || 1,
   };
+  if (tipo === 'member') {
+    dados.assignee_member_ids = memberIds;
+  } else if (tipo === 'team') {
+    dados.assignee_team_id = $('tTeam') && $('tTeam').value !== '' ? Number($('tTeam').value) : null;
+  } else {
+    dados.assignee_member_ids = [];
+  }
+  return dados;
 }
 
 async function salvarTarefa() {

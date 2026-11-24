@@ -337,6 +337,21 @@ class TaskLabel(Base):
     )
 
 
+class TaskAssignee(Base):
+    __tablename__ = "task_assignees"
+    __table_args__ = (
+        UniqueConstraint("task_id", "member_id", name="uq_task_assignees_task_member"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_id: Mapped[int] = mapped_column(
+        ForeignKey("tasks.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    member_id: Mapped[int] = mapped_column(
+        ForeignKey("members.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+
+
 class ChecklistItem(Base):
     __tablename__ = "checklist_items"
     __table_args__ = (
