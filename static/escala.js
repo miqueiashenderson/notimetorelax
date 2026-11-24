@@ -18,6 +18,15 @@ let MEMBERS = DADOS_ESCALA.members || [];
 let TEAMS = DADOS_ESCALA.teams || [];
 let TEAM_ADD_TARGET = null;
 let TEAM_ADD_SELECTED = new Set();
+const COLLAPSED_TEAMS_KEY = `escala_collapsed_teams_${WORKSPACE.slug || 'ws'}`;
+let COLLAPSED_TEAMS = new Set();
+try {
+  const raw = JSON.parse(localStorage.getItem(COLLAPSED_TEAMS_KEY) || '[]');
+  if(Array.isArray(raw)) COLLAPSED_TEAMS = new Set(raw.map(Number).filter(Number.isFinite));
+} catch(_) { COLLAPSED_TEAMS = new Set(); }
+function saveCollapsedTeams(){
+  try { localStorage.setItem(COLLAPSED_TEAMS_KEY, JSON.stringify(Array.from(COLLAPSED_TEAMS))); } catch(_) {}
+}
 let SCHEDULE = DADOS_ESCALA.schedule || [];
 const USER = DADOS_ESCALA.user;
 const IS_OWNER = DADOS_ESCALA.is_owner;
@@ -236,7 +245,22 @@ function renderTeams(){
     }
     count.textContent = `${t.members.length} ${integrantesLabel}`;
     head.appendChild(count);
+    const collapsed = COLLAPSED_TEAMS.has(t.id);
+    const collapseBtn = document.createElement('button');
+    collapseBtn.type = 'button';
+    collapseBtn.className = 'team-collapse-btn';
+    collapseBtn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+    collapseBtn.title = collapsed ? 'Expandir equipe' : 'Minimizar equipe';
+    collapseBtn.textContent = collapsed ? '▸ Expandir' : '▾ Minimizar';
+    collapseBtn.onclick = () => {
+      if(COLLAPSED_TEAMS.has(t.id)) COLLAPSED_TEAMS.delete(t.id);
+      else COLLAPSED_TEAMS.add(t.id);
+      saveCollapsedTeams();
+      renderTeams();
+    };
+    head.appendChild(collapseBtn);
     card.appendChild(head);
+    card.classList.toggle('collapsed', collapsed);
 
     const list = document.createElement('div');
     list.className = 'team-members';
@@ -249,19 +273,22 @@ function renderTeams(){
     t.members.forEach(m => {
       const row = document.createElement('div');
       row.className = 'team-member';
+      const main = document.createElement('div');
+      main.className = 'team-member-main';
       const md = document.createElement('span');
       md.className = 'avatar-dot';
       md.style.background = m.color;
       const mn = document.createElement('span');
       mn.className = 'team-mname';
       mn.textContent = m.name + (USER && m.user_id === USER.id ? ' (você)' : '');
-      row.append(md, mn);
+      main.append(md, mn);
       if(m.is_leader){
         const tag = document.createElement('span');
         tag.className = 'leader-tag';
         tag.textContent = 'líder';
-        row.appendChild(tag);
+        main.appendChild(tag);
       }
+      row.appendChild(main);
       if(canManageTeam(t.id)){
         const actions = document.createElement('span');
         actions.className = 'team-member-actions';
