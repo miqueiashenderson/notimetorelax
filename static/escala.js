@@ -18,14 +18,14 @@ let MEMBERS = DADOS_ESCALA.members || [];
 let TEAMS = DADOS_ESCALA.teams || [];
 let TEAM_ADD_TARGET = null;
 let TEAM_ADD_SELECTED = new Set();
-const COLLAPSED_TEAMS_KEY = `escala_collapsed_teams_${WORKSPACE.slug || 'ws'}`;
-let COLLAPSED_TEAMS = new Set();
+const EXPANDED_TEAMS_KEY = `escala_expanded_teams_${WORKSPACE.slug || 'ws'}`;
+let EXPANDED_TEAMS = new Set();
 try {
-  const raw = JSON.parse(localStorage.getItem(COLLAPSED_TEAMS_KEY) || '[]');
-  if(Array.isArray(raw)) COLLAPSED_TEAMS = new Set(raw.map(Number).filter(Number.isFinite));
-} catch(_) { COLLAPSED_TEAMS = new Set(); }
-function saveCollapsedTeams(){
-  try { localStorage.setItem(COLLAPSED_TEAMS_KEY, JSON.stringify(Array.from(COLLAPSED_TEAMS))); } catch(_) {}
+  const raw = JSON.parse(localStorage.getItem(EXPANDED_TEAMS_KEY) || '[]');
+  if(Array.isArray(raw)) EXPANDED_TEAMS = new Set(raw.map(Number).filter(Number.isFinite));
+} catch(_) { EXPANDED_TEAMS = new Set(); }
+function saveExpandedTeams(){
+  try { localStorage.setItem(EXPANDED_TEAMS_KEY, JSON.stringify(Array.from(EXPANDED_TEAMS))); } catch(_) {}
 }
 let SCHEDULE = DADOS_ESCALA.schedule || [];
 const USER = DADOS_ESCALA.user;
@@ -245,7 +245,7 @@ function renderTeams(){
     }
     count.textContent = `${t.members.length} ${integrantesLabel}`;
     head.appendChild(count);
-    const collapsed = COLLAPSED_TEAMS.has(t.id);
+    const collapsed = !EXPANDED_TEAMS.has(t.id);
     const collapseBtn = document.createElement('button');
     collapseBtn.type = 'button';
     collapseBtn.className = 'team-collapse-btn';
@@ -253,9 +253,9 @@ function renderTeams(){
     collapseBtn.title = collapsed ? 'Expandir equipe' : 'Minimizar equipe';
     collapseBtn.textContent = collapsed ? '▸ Expandir' : '▾ Minimizar';
     collapseBtn.onclick = () => {
-      if(COLLAPSED_TEAMS.has(t.id)) COLLAPSED_TEAMS.delete(t.id);
-      else COLLAPSED_TEAMS.add(t.id);
-      saveCollapsedTeams();
+      if(EXPANDED_TEAMS.has(t.id)) EXPANDED_TEAMS.delete(t.id);
+      else EXPANDED_TEAMS.add(t.id);
+      saveExpandedTeams();
       renderTeams();
     };
     head.appendChild(collapseBtn);
