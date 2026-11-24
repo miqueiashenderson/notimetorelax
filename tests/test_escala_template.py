@@ -96,3 +96,12 @@ def test_escala_destaca_equipes_do_usuario():
     assert "card.classList.add('my-team')" in js, (
         "os cards de equipe devem receber classe quando incluem o usuário"
     )
+
+
+def test_escala_template_tem_ajustes_mobile():
+    html = _template()
+    assert "max-height:calc(100dvh - 40px)" in html
+    assert "@media (max-width:640px)" in html
+    assert "grid-template-columns:1fr;" in html
+    assert 'style="min-width:0;flex:1 1 220px;"' in html
+    assert "var(--bottombar-h" in html

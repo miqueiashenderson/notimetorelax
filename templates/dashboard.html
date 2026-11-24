@@ -139,7 +139,7 @@
   .chip .dot{width:8px;height:8px;border-radius:50%;flex:none;}
   .chip:hover{border-color:var(--cyan);}
 
-  .toolbar{display:flex;gap:8px;margin-top:12px;}
+  .toolbar{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap;}
 
   /* Controles de Modo da Grade */
   .controls-bar{
@@ -471,6 +471,10 @@
   .detail.show{display:block;}
   .detail-head{font-family:var(--mono);font-size:13px;color:var(--cyan);margin-bottom:10px;font-weight:700;}
   .cols2{display:grid;grid-template-columns:1fr 1fr;gap:16px;}
+  @media (max-width:640px){
+    .cols2{grid-template-columns:1fr;}
+    .legend span[style*="margin-left:auto"]{margin-left:0 !important;}
+  }
   .list h3{font-family:var(--mono);font-size:11px;letter-spacing:.08em;text-transform:uppercase;margin:0 0 8px;}
   .list.free h3{color:var(--green);}
   .list.busy h3{color:var(--magenta);}
@@ -572,7 +576,7 @@
       <div id="bannerSlotTitle" class="slot-banner-title"></div>
       <div id="bannerSlotStats" class="slot-banner-desc"></div>
     </div>
-<div style="display:flex;gap:8px;align-items:center;">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
         <button class="btn btn-primary" data-action="copy-slot">Copiar lista para reunião</button>
         <button class="btn" id="btnCloseBanner">Fechar</button>
       </div>
@@ -594,7 +598,7 @@
       <span>Mais livres</span>
       <span style="display:inline-flex;align-items:center;gap:6px;"><span class="avatar-dot" style="background:#ff6b6b"></span> em aula</span>
       <span style="display:inline-flex;align-items:center;gap:6px;"><span class="avatar-dot extra" style="background:#ff9f43"></span> outro compromisso</span>
-      <span style="margin-left:auto;font-size:10.5px;color:var(--cyan);">Dica: passe o mouse sobre qualquer horário para ver a lista de quem está livre!</span>
+      <span style="margin-left:auto;font-size:10.5px;color:var(--cyan);">Dica: toque ou passe o mouse sobre um horário para ver quem está livre.</span>
     </div>
   </section>
 

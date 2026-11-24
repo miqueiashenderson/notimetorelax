@@ -403,7 +403,7 @@
   .content-projects .main-topbar{padding-left:28px;padding-right:28px;}
   .content-projects .content-area{padding-left:28px;padding-right:28px;}
   @media (max-width:768px){
-    .content-projects{height:calc(100dvh - 56px);}
+    .content-projects{height:calc(100dvh - var(--bottombar-h, 56px));}
     .content-projects .project-sidebar{top:62px;left:12px;right:12px;bottom:auto;width:auto;min-width:0;max-height:calc(100dvh - 86px);}
     .content-projects .main-topbar{padding-left:12px;padding-right:12px;}
     .content-projects .content-area{padding-left:12px;padding-right:12px;}
@@ -525,7 +525,7 @@
 
     <!-- Toolbar de Filtros -->
     <div class="toolbar" id="toolbar">
-      <input id="filterSearch" placeholder="Buscar tarefas..." title="Buscar tarefas ( / )" aria-label="Buscar tarefas" style="min-width:180px;">
+      <input id="filterSearch" placeholder="Buscar tarefas..." title="Buscar tarefas ( / )" aria-label="Buscar tarefas" style="min-width:0;flex:1 1 180px;">
       <button class="btn btn-sm" id="btnToggleFilters" aria-expanded="false" aria-controls="filterPanel" title="Mostrar filtros">
         Filtros<span class="filter-count" id="filterCount" hidden></span>
       </button>

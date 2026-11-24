@@ -17,6 +17,7 @@
   --purple:    #be95ff;
   --sans: 'Inter', -apple-system, 'Segoe UI', sans-serif;
   --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --bottombar-h: 56px;
 }
 
 * { box-sizing: border-box; }
@@ -28,7 +29,6 @@ a:hover { text-decoration: underline; }
 @media (max-width: 768px) {
   .layout { grid-template-columns: 1fr; }
   .sidebar { display: none; }
-  .bottombar { display: flex; }
 }
 .sidebar {
   background: var(--surface);
@@ -95,7 +95,7 @@ a:hover { text-decoration: underline; }
 .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
 .page-head h1 { margin: 0 0 4px; font-size: 24px; letter-spacing: -0.01em; }
 .page-sub { margin: 0; color: var(--dim); font-size: 13.5px; }
-.stat-row { display: flex; gap: 10px; }
+.stat-row { display: flex; gap: 10px; flex-wrap: wrap; }
 .stat { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 16px; text-align: center; min-width: 90px; }
 .stat-value { display: block; font-size: 22px; font-weight: 700; color: var(--cyan); }
 .stat-label { display: block; font-size: 11px; color: var(--dim); }
@@ -172,5 +172,7 @@ a:hover { text-decoration: underline; }
 .empty-state { padding: 18px; text-align: center; color: var(--dim); font-size: 13px; background: var(--surface-2); border-radius: 8px; border: 1px dashed var(--line); }
 
 @media (max-width: 768px) {
-  .content { padding-bottom: 72px; }
+  .content { padding: 16px 14px calc(16px + var(--bottombar-h)); }
+  .toast { bottom: calc(14px + var(--bottombar-h)); }
+  .bottombar { display: flex; }
 }
