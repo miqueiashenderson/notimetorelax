@@ -78,6 +78,34 @@ def test_sidebar_mobile_toggle_em_projetos(client, workspace, members):
     assert 'id="sidebarToggle"' in r.text
 
 
+def test_botao_3_barras_existe_apenas_no_mobile():
+    """No desktop o painel já tem #btnCollapseSidebar; o hambúrguer só abre o drawer mobile."""
+    js = (ROOT / "static" / "projetos.js").read_text()
+    html = (ROOT / "templates" / "projetos.html").read_text()
+
+    m = re.search(r"function alternarSidebar\(\)\s*\{(.*?)\n\}", js, re.S)
+    assert m, "alternarSidebar() não encontrada em static/projetos.js"
+    corpo = m.group(1)
+    assert "classList.toggle('open')" in corpo, "abre/fecha o drawer mobile"
+    assert "sidebar-collapsed" not in corpo, (
+        "não deve duplicar a função de recolher do #btnCollapseSidebar"
+    )
+
+    regra = re.search(r"\.mobile-menu-btn\{([^}]*)\}", html)
+    assert regra, "CSS .mobile-menu-btn não encontrado"
+    assert "display:none" in regra.group(1), "deve ficar oculto no desktop"
+
+    mobile = re.findall(r"@media \(max-width:768px\)\{(.*?)\n  \}", html, re.S)
+    assert mobile, "media query mobile não encontrada"
+    assert any(".mobile-menu-btn{display:inline-flex;}" in bloco for bloco in mobile), (
+        "deve aparecer apenas no mobile"
+    )
+    assert any(".sidebar.open{display:flex !important;" in bloco for bloco in mobile), (
+        "base.css esconde .sidebar com display:none !important no mobile; "
+        "sem o !important aqui o clique no hambúrguer não abre o drawer"
+    )
+
+
 def test_projetos_cta_novo_projeto_para_admin(client, workspace, members, session):
     user = _login(client, "owner-sub", "owner@example.com", "Owner")
     workspace.owner_id = user.id
