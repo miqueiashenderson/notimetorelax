@@ -1220,11 +1220,14 @@ function renderFilterOptions() {
   const atual = assignee.value;
   const pessoas = membrosProjetoRelevantes();
   let html = '<option value="">Todos</option><option value="none">Sem responsável</option>';
-  html += '<optgroup label="Pessoas">';
+  html += '<optgroup label="Pessoas do projeto">';
   html += pessoas.map(m => '<option value="member:' + m.id + '">' + esc(m.name) + '</option>').join('');
-  html += '</optgroup><optgroup label="Equipes">';
-  html += TEAMS.map(t => '<option value="team:' + t.id + '">' + esc(t.name) + '</option>').join('');
   html += '</optgroup>';
+  if (Array.isArray(TEAMS) && TEAMS.length) {
+    html += '<optgroup label="Equipes de escala (legado)">';
+    html += TEAMS.map(t => '<option value="team:' + t.id + '">' + esc(t.name) + '</option>').join('');
+    html += '</optgroup>';
+  }
   assignee.innerHTML = html;
   assignee.value = atual;
 
@@ -2068,16 +2071,16 @@ function renderTaskModal() {
       '</div>' +
       '<div class="form-grid">' +
         '<label class="field">Prioridade<select id="tPriority">' + prioridadeOptions + '</select></label>' +
-        '<label class="field">Responsável por<select id="tAssigneeType">' +
+        '<label class="field">Responsável<select id="tAssigneeType">' +
           '<option value="none"' + (tipo === 'none' ? ' selected' : '') + '>Ninguém</option>' +
-          '<option value="member"' + (tipo === 'member' ? ' selected' : '') + '>Pessoa</option>' +
-          '<option value="team"' + (tipo === 'team' ? ' selected' : '') + '>Equipe</option>' +
+          '<option value="member"' + (tipo === 'member' ? ' selected' : '') + '>Pessoa do projeto</option>' +
+          (tipo === 'team' ? '<option value="team" selected>Equipe de escala (legado)</option>' : '') +
         '</select></label>' +
       '</div>' +
       '<div class="form-grid">' +
-        '<label class="field" id="wrapMember"' + (tipo === 'member' ? '' : ' hidden') + '>Pessoa<select id="tMember">' +
+        '<label class="field" id="wrapMember"' + (tipo === 'member' ? '' : ' hidden') + '>Pessoa do projeto<select id="tMember">' +
           '<option value="">Selecione</option>' + membrosOpt + '</select></label>' +
-        '<label class="field" id="wrapTeam"' + (tipo === 'team' ? '' : ' hidden') + '>Equipe<select id="tTeam">' +
+        '<label class="field" id="wrapTeam"' + (tipo === 'team' ? '' : ' hidden') + '>Equipe de escala (legado)<select id="tTeam">' +
           '<option value="">Selecione</option>' + timesOpt + '</select></label>' +
         '<label class="field" style="grid-column:1/-1;">Prazo final (Data de término)<input id="tDue" type="date" value="' + esc(t.due_date || '') + '"></label>' +
       '</div>' +
