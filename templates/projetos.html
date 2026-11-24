@@ -28,13 +28,36 @@
   .sidebar-header{padding:4px 10px 12px;border-bottom:1px solid var(--line-subtle);display:flex;align-items:center;justify-content:space-between;}
   .btn-collapse-sidebar{background:none;border:none;color:var(--dim);cursor:pointer;padding:4px;border-radius:4px;display:inline-flex;align-items:center;}
   .btn-collapse-sidebar:hover{color:var(--cyan);background:var(--surface-2);}
-  .sidebar-top-switch{padding:10px 10px 0;}
-  .sidebar-back-menu{width:100%;display:flex;align-items:center;gap:8px;background:var(--surface-2);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:600 12px var(--sans);cursor:pointer;}
-  .sidebar-back-menu:hover{border-color:var(--cyan);color:var(--cyan);}
-  .sidebar-main-nav{padding:10px;display:flex;flex-direction:column;gap:4px;border-bottom:1px solid var(--line-subtle);}
-  .sidebar-main-nav[hidden]{display:none !important;}
-  #sidebarProjectsContent{display:flex;flex-direction:column;flex:1;min-height:0;}
-  #sidebarProjectsContent[hidden]{display:none !important;}
+  .sidebar-top-switch{padding:10px 10px 8px;border-bottom:1px solid var(--line-subtle);}
+  .sidebar-switch-btn{width:100%;display:flex;align-items:center;gap:10px;background:var(--surface-2);color:var(--fg);border:1px solid var(--line);border-radius:10px;padding:9px 10px;font:600 12px var(--sans);cursor:pointer;transition:border-color .15s,background .15s,color .15s;}
+  .sidebar-switch-btn:hover{border-color:var(--cyan);color:var(--cyan);}
+  .sidebar-switch-icon{width:28px;height:28px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;background:rgba(61,219,217,.12);color:var(--cyan);flex:none;}
+  .sidebar-switch-label{flex:1;text-align:left;}
+  .sidebar-switch-hint{font:11px var(--mono);color:var(--dim);text-transform:uppercase;letter-spacing:.04em;}
+
+  .sidebar-panels{position:relative;flex:1;min-height:0;overflow:hidden;}
+  .sidebar-panel{position:absolute;inset:0;display:flex;flex-direction:column;min-height:0;background:var(--sidebar-bg);transition:transform .24s ease,opacity .24s ease;will-change:transform,opacity;}
+  .sidebar-panel-nav{padding:10px;transform:translateX(-14px);opacity:0;pointer-events:none;}
+  .sidebar-panel-projects{transform:translateX(0);opacity:1;pointer-events:auto;}
+  .sidebar-panels[data-view="menu"] .sidebar-panel-nav{transform:translateX(0);opacity:1;pointer-events:auto;}
+  .sidebar-panels[data-view="menu"] .sidebar-panel-projects{transform:translateX(14px);opacity:0;pointer-events:none;}
+  .sidebar-panel-head{padding:8px 8px 10px;border-bottom:1px solid var(--line-subtle);margin-bottom:10px;}
+  .sidebar-panel-title{font:700 12px var(--mono);color:var(--dim);letter-spacing:.08em;text-transform:uppercase;}
+  .sidebar-panel-sub{font-size:12px;color:var(--dim);margin-top:4px;}
+  .sidebar-nav-links{display:flex;flex-direction:column;gap:4px;padding:0 2px;overflow:auto;}
+  .app-shell.sidebar-collapsed .sidebar-switch-label,
+  .app-shell.sidebar-collapsed .sidebar-switch-hint,
+  .app-shell.sidebar-collapsed .sidebar-panel-head,
+  .app-shell.sidebar-collapsed .ws-meta,
+  .app-shell.sidebar-collapsed .sidebar-section-title span,
+  .app-shell.sidebar-collapsed .sidebar-add-btn,
+  .app-shell.sidebar-collapsed .sidebar-link span:not(.icon),
+  .app-shell.sidebar-collapsed .user-badge span:not(.user-dot){display:none !important;}
+  .app-shell.sidebar-collapsed .sidebar-top-switch{padding:10px 6px 8px;}
+  .app-shell.sidebar-collapsed .sidebar-switch-btn{justify-content:center;padding:8px;}
+  .app-shell.sidebar-collapsed .sidebar-header{justify-content:center;padding:4px 6px 12px;}
+  .app-shell.sidebar-collapsed .sidebar-scroll{padding:12px 6px;}
+  .app-shell.sidebar-collapsed .sidebar-link{justify-content:center;padding:7px;}
   .ws-brand{display:flex;align-items:center;gap:10px;}
   .ws-avatar{width:32px;height:32px;border-radius:6px;background:var(--cyan);color:#0c1114;font-weight:700;display:flex;align-items:center;justify-content:center;font-size:14px;flex:none;}
   .ws-meta{overflow:hidden;}
@@ -445,46 +468,58 @@
   <!-- Sidebar Lateral -->
   <aside class="project-sidebar" id="appSidebar">
     <div class="sidebar-top-switch">
-      <button type="button" class="sidebar-back-menu" id="btnSidebarBackToMenu" aria-expanded="false">
-        <svg class="svg-icon" width="14" height="14" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"></polyline></svg>
-        <span>Menu principal</span>
-      </button>
-    </div>
-    <div class="sidebar-main-nav" id="sidebarMainNav" hidden>
-      <a href="/workspace/{{ workspace.slug }}/home" class="sidebar-link {% if active == 'home' %}active{% endif %}">Início</a>
-      <a href="/workspace/{{ workspace.slug }}" class="sidebar-link {% if active == 'disponibilidade' %}active{% endif %}">Disponibilidade</a>
-      <a href="/workspace/{{ workspace.slug }}/escala" class="sidebar-link {% if active == 'escala' %}active{% endif %}">Escala</a>
-      <a href="/workspace/{{ workspace.slug }}/projetos" class="sidebar-link active" aria-current="page">Projetos</a>
-      <a href="/workspace/{{ workspace.slug }}/upload" class="sidebar-link {% if active == 'upload' %}active{% endif %}">Meu comprovante</a>
-    </div>
-    <div id="sidebarProjectsContent">
-    <div class="sidebar-header">
-      <div class="ws-brand" style="flex:1;min-width:0;">
-        <div class="ws-avatar">{{ workspace.name[0]|upper }}</div>
-        <div class="ws-meta">
-          <div class="ws-title">{{ workspace.name }}</div>
-          <div class="ws-sub">Áreas e projetos</div>
-        </div>
-      </div>
-      <button type="button" class="btn-collapse-sidebar" id="btnCollapseSidebar" title="Recolher painel" aria-label="Recolher painel">
-        <svg class="svg-icon" width="16" height="16" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"></polyline></svg>
+      <button type="button" class="sidebar-switch-btn" id="btnSidebarBackToMenu" aria-expanded="false" aria-controls="sidebarMainNav">
+        <span class="sidebar-switch-icon" aria-hidden="true">
+          <svg class="svg-icon" width="14" height="14" viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"></line><line x1="4" y1="12" x2="20" y2="12"></line><line x1="4" y1="18" x2="20" y2="18"></line></svg>
+        </span>
+        <span class="sidebar-switch-label" id="sidebarSwitchLabel">Menu principal</span>
+        <span class="sidebar-switch-hint" id="sidebarSwitchHint">outras áreas</span>
       </button>
     </div>
 
-    <div class="sidebar-scroll">
-      <!-- Áreas -->
-      <div class="sidebar-section">
-        <div class="sidebar-section-title">
-          <span>ÁREAS</span>
-          <button class="sidebar-add-btn" id="btnOpenSpaceModal" title="Criar nova área">
-            <svg class="svg-icon" width="13" height="13" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+    <div class="sidebar-panels" id="sidebarPanels" data-view="projects">
+      <nav class="sidebar-panel sidebar-panel-nav" id="sidebarMainNav" aria-label="Menu principal">
+        <div class="sidebar-panel-head">
+          <div class="sidebar-panel-title">Navegação</div>
+          <div class="sidebar-panel-sub">Ir para outra parte do workspace</div>
+        </div>
+        <div class="sidebar-nav-links">
+          <a href="/workspace/{{ workspace.slug }}/home" class="sidebar-link {% if active == 'home' %}active{% endif %}"><span class="icon">⌂</span><span>Início</span></a>
+          <a href="/workspace/{{ workspace.slug }}" class="sidebar-link {% if active == 'disponibilidade' %}active{% endif %}"><span class="icon">◷</span><span>Disponibilidade</span></a>
+          <a href="/workspace/{{ workspace.slug }}/escala" class="sidebar-link {% if active == 'escala' %}active{% endif %}"><span class="icon">▦</span><span>Escala</span></a>
+          <a href="/workspace/{{ workspace.slug }}/projetos" class="sidebar-link active" aria-current="page"><span class="icon">▣</span><span>Projetos</span></a>
+          <a href="/workspace/{{ workspace.slug }}/upload" class="sidebar-link {% if active == 'upload' %}active{% endif %}"><span class="icon">↑</span><span>Meu comprovante</span></a>
+        </div>
+      </nav>
+
+      <div class="sidebar-panel sidebar-panel-projects" id="sidebarProjectsContent">
+        <div class="sidebar-header">
+          <div class="ws-brand" style="flex:1;min-width:0;">
+            <div class="ws-avatar">{{ workspace.name[0]|upper }}</div>
+            <div class="ws-meta">
+              <div class="ws-title">{{ workspace.name }}</div>
+              <div class="ws-sub">Áreas e projetos</div>
+            </div>
+          </div>
+          <button type="button" class="btn-collapse-sidebar" id="btnCollapseSidebar" title="Recolher painel" aria-label="Recolher painel">
+            <svg class="svg-icon" width="16" height="16" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"></polyline></svg>
           </button>
         </div>
-        <div id="spacesTree">
-          <!-- Renderizado via static/projetos.js -->
+
+        <div class="sidebar-scroll">
+          <div class="sidebar-section">
+            <div class="sidebar-section-title">
+              <span>ÁREAS</span>
+              <button class="sidebar-add-btn" id="btnOpenSpaceModal" title="Criar nova área">
+                <svg class="svg-icon" width="13" height="13" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+              </button>
+            </div>
+            <div id="spacesTree">
+              <!-- Renderizado via static/projetos.js -->
+            </div>
+          </div>
         </div>
       </div>
-    </div>
     </div>
 
     <div class="sidebar-footer">
