@@ -240,6 +240,11 @@
   }
   .modal-actions{display:flex;justify-content:space-between;gap:8px;margin-top:16px;flex-wrap:wrap;}
   .modal-actions .right{display:flex;gap:8px;flex-wrap:wrap;}
+  .member-picker{display:flex;flex-direction:column;gap:8px;}
+  .member-picker-list{display:flex;flex-direction:column;gap:6px;max-height:280px;overflow:auto;padding-right:2px;}
+  .member-pick-item{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2);font-size:12.5px;cursor:pointer;}
+  .member-pick-item:hover{border-color:var(--cyan);}
+  .member-pick-item input{accent-color:var(--cyan);}
 
   .empty-state{text-align:center;padding:34px 20px;color:var(--dim);}
   .empty-state p{font-size:14px;line-height:1.6;margin:0;}
@@ -365,6 +370,25 @@
       <div class="right">
         <button class="btn" id="btnCancelEntry">Cancelar</button>
         <button class="btn btn-primary" id="btnSaveEntry">Salvar</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Modal: adicionar integrantes à equipe -->
+<div class="overlay" id="teamMembersOverlay">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="teamMembersTitle">
+    <h3 id="teamMembersTitle">Adicionar integrantes</h3>
+    <p class="muted" id="teamMembersSubtitle" style="margin:-6px 0 12px;">Selecione as pessoas para adicionar à equipe.</p>
+    <div class="member-picker">
+      <input class="input" id="teamMembersSearch" type="search" placeholder="Buscar pessoa..." aria-label="Buscar pessoa">
+      <div class="member-picker-list" id="teamMembersList"></div>
+    </div>
+    <div class="modal-actions">
+      <div class="muted" id="teamMembersCount" style="font-size:11px;"></div>
+      <div class="right">
+        <button class="btn" id="teamMembersCancel" type="button">Cancelar</button>
+        <button class="btn btn-primary" id="teamMembersConfirm" type="button">Adicionar selecionados</button>
       </div>
     </div>
   </div>

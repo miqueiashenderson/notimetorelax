@@ -16,6 +16,8 @@ const STATUS_META = {
 const WORKSPACE = DADOS_ESCALA.workspace;
 let MEMBERS = DADOS_ESCALA.members || [];
 let TEAMS = DADOS_ESCALA.teams || [];
+let TEAM_ADD_TARGET = null;
+let TEAM_ADD_SELECTED = new Set();
 let SCHEDULE = DADOS_ESCALA.schedule || [];
 const USER = DADOS_ESCALA.user;
 const IS_OWNER = DADOS_ESCALA.is_owner;
@@ -282,56 +284,13 @@ function renderTeams(){
       const avail = MEMBERS.filter(m => !t.members.some(tm => tm.member_id === m.id));
       const addRow = document.createElement('div');
       addRow.className = 'team-add';
-      addRow.style.alignItems = 'flex-start';
-      const sel = document.createElement('select');
-      sel.className = 'input';
-      sel.multiple = true;
-      sel.size = Math.min(4, Math.max(3, avail.length || 3));
-      sel.style.minHeight = '84px';
-      avail.forEach(m => {
-        const o = document.createElement('option');
-        o.value = String(m.id);
-        o.textContent = m.name;
-        sel.appendChild(o);
-      });
-      if(!avail.length){
-        const opt0 = document.createElement('option');
-        opt0.value = '';
-        opt0.textContent = 'Todos já estão na equipe';
-        opt0.disabled = true;
-        sel.appendChild(opt0);
-      }
-      sel.disabled = !avail.length;
-      const btnWrap = document.createElement('div');
-      btnWrap.style.display = 'flex';
-      btnWrap.style.flexDirection = 'column';
-      btnWrap.style.gap = '6px';
       const btn = document.createElement('button');
       btn.className = 'btn';
-      btn.textContent = 'Adicionar selecionados';
+      btn.type = 'button';
+      btn.textContent = avail.length ? 'Adicionar integrantes' : 'Todos já estão na equipe';
       btn.disabled = !avail.length;
-      btn.onclick = async () => {
-        const ids = Array.from(sel.selectedOptions || []).map(o => Number(o.value)).filter(Number.isFinite);
-        if(!ids.length) return;
-        btn.disabled = true;
-        let ok = 0;
-        for(const memberId of ids){
-          const added = await addMemberToTeam(t.id, memberId, {silent:true});
-          if(added) ok += 1;
-        }
-        btn.disabled = false;
-        renderTeams();
-        renderFilters();
-        renderGrid();
-        updateMyTeamsButton();
-        if(ok) uiToast(ok === 1 ? 'Integrante adicionado.' : ok + ' integrantes adicionados.');
-      };
-      const hint = document.createElement('span');
-      hint.style.fontSize = '11px';
-      hint.style.color = 'var(--dim)';
-      hint.textContent = 'Ctrl/Cmd para selecionar vários';
-      btnWrap.append(btn, hint);
-      addRow.append(sel, btnWrap);
+      btn.onclick = () => openTeamMembersModal(t.id);
+      addRow.appendChild(btn);
       card.appendChild(addRow);
     }
 
@@ -1156,6 +1115,66 @@ async function removeTeam(team){
   uiToast(`Equipe "${team.name}" apagada.`);
 }
 
+function closeTeamMembersModal(){
+  const overlay = document.getElementById('teamMembersOverlay');
+  if(overlay) overlay.classList.remove('show');
+  TEAM_ADD_TARGET = null;
+  TEAM_ADD_SELECTED = new Set();
+  const search = document.getElementById('teamMembersSearch');
+  if(search) search.value = '';
+}
+
+function renderTeamMembersPicker(){
+  const list = document.getElementById('teamMembersList');
+  const count = document.getElementById('teamMembersCount');
+  if(!list) return;
+  const team = TEAMS.find(t => t.id === TEAM_ADD_TARGET);
+  const q = (document.getElementById('teamMembersSearch')?.value || '').trim().toLowerCase();
+  const avail = MEMBERS.filter(m => !(team?.members || []).some(tm => tm.member_id === m.id));
+  const filtered = q ? avail.filter(m => (m.name || '').toLowerCase().includes(q)) : avail;
+  list.innerHTML = '';
+  if(!filtered.length){
+    const empty = document.createElement('div');
+    empty.className = 'muted';
+    empty.style.fontSize = '12px';
+    empty.textContent = avail.length ? 'Nenhuma pessoa encontrada.' : 'Todos já estão na equipe.';
+    list.appendChild(empty);
+  } else {
+    filtered.forEach(m => {
+      const label = document.createElement('label');
+      label.className = 'member-pick-item';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = TEAM_ADD_SELECTED.has(m.id);
+      cb.onchange = () => {
+        if(cb.checked) TEAM_ADD_SELECTED.add(m.id);
+        else TEAM_ADD_SELECTED.delete(m.id);
+        if(count) count.textContent = TEAM_ADD_SELECTED.size + ' selecionada(s)';
+      };
+      const span = document.createElement('span');
+      span.textContent = m.name;
+      label.append(cb, span);
+      list.appendChild(label);
+    });
+  }
+  if(count) count.textContent = TEAM_ADD_SELECTED.size + ' selecionada(s)';
+}
+
+function openTeamMembersModal(teamId){
+  const team = TEAMS.find(t => t.id === teamId);
+  if(!team) return;
+  TEAM_ADD_TARGET = teamId;
+  TEAM_ADD_SELECTED = new Set();
+  const overlay = document.getElementById('teamMembersOverlay');
+  const subtitle = document.getElementById('teamMembersSubtitle');
+  if(subtitle) subtitle.textContent = 'Selecione as pessoas para adicionar à equipe "' + (team.name || '') + '".';
+  const search = document.getElementById('teamMembersSearch');
+  if(search) search.value = '';
+  renderTeamMembersPicker();
+  if(overlay) overlay.classList.add('show');
+  if(search) search.focus();
+}
+
 async function addMemberToTeam(teamId, memberId, opts = {}){
   const res = await api(`/api/workspace/${WORKSPACE.slug}/teams/${teamId}/members`, {
     method:'POST', headers:JSONHDR, body:JSON.stringify({member_id:memberId})
@@ -1274,8 +1293,48 @@ function setEraseMode(on){
   renderGrid();
 }
 
+const teamMembersOverlay = document.getElementById('teamMembersOverlay');
+const teamMembersSearch = document.getElementById('teamMembersSearch');
+const teamMembersCancel = document.getElementById('teamMembersCancel');
+const teamMembersConfirm = document.getElementById('teamMembersConfirm');
+if(teamMembersSearch){
+  teamMembersSearch.addEventListener('input', renderTeamMembersPicker);
+}
+if(teamMembersCancel){
+  teamMembersCancel.addEventListener('click', closeTeamMembersModal);
+}
+if(teamMembersOverlay){
+  teamMembersOverlay.addEventListener('click', (e) => {
+    if(e.target === teamMembersOverlay) closeTeamMembersModal();
+  });
+}
+if(teamMembersConfirm){
+  teamMembersConfirm.addEventListener('click', async () => {
+    const teamId = TEAM_ADD_TARGET;
+    const ids = Array.from(TEAM_ADD_SELECTED);
+    if(!teamId || !ids.length){ closeTeamMembersModal(); return; }
+    teamMembersConfirm.disabled = true;
+    let ok = 0;
+    for(const memberId of ids){
+      const added = await addMemberToTeam(teamId, memberId, {silent:true});
+      if(added) ok += 1;
+    }
+    teamMembersConfirm.disabled = false;
+    closeTeamMembersModal();
+    renderTeams();
+    renderFilters();
+    renderGrid();
+    updateMyTeamsButton();
+    if(ok) uiToast(ok === 1 ? 'Integrante adicionado.' : ok + ' integrantes adicionados.');
+  });
+}
+
 document.addEventListener('keydown', e => {
   if(e.key === 'Escape' && eraseMode) setEraseMode(false);
+  if(e.key === 'Escape'){
+    const ov = document.getElementById('teamMembersOverlay');
+    if(ov && ov.classList.contains('show')) closeTeamMembersModal();
+  }
 });
 
 renderAll();
