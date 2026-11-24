@@ -2635,30 +2635,13 @@ function bindEvents() {
       if (window.matchMedia('(max-width:768px)').matches) {
         fecharSidebarMobile();
       } else {
-        document.querySelector('.app-shell')?.classList.toggle('sidebar-collapsed');
+        document.querySelector('.layout')?.classList.toggle('sidebar-collapsed');
       }
     });
   }
   const backdrop = $('sidebarBackdrop');
   if (backdrop) backdrop.addEventListener('click', fecharSidebarMobile);
-  const btnSidebarBackToMenu = $('btnSidebarBackToMenu');
-  if (btnSidebarBackToMenu) btnSidebarBackToMenu.addEventListener('click', () => {
-    const panels = $('sidebarPanels');
-    const label = $('sidebarSwitchLabel');
-    const hint = $('sidebarSwitchHint');
-    const icon = btnSidebarBackToMenu.querySelector('.sidebar-switch-icon');
-    const atual = panels ? panels.dataset.view : 'projects';
-    const menuAberto = atual !== 'menu';
-    if (panels) panels.dataset.view = menuAberto ? 'menu' : 'projects';
-    btnSidebarBackToMenu.setAttribute('aria-expanded', menuAberto ? 'true' : 'false');
-    if (label) label.textContent = menuAberto ? 'Áreas e projetos' : 'Menu principal';
-    if (hint) hint.textContent = menuAberto ? 'voltar ao quadro' : 'outras áreas';
-    if (icon) {
-      icon.innerHTML = menuAberto
-        ? '<svg class="svg-icon" width="14" height="14" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>'
-        : '<svg class="svg-icon" width="14" height="14" viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"></line><line x1="4" y1="12" x2="20" y2="12"></line><line x1="4" y1="18" x2="20" y2="18"></line></svg>';
-    }
-  });
+  if (typeof initAppSidebarSwitch === 'function') initAppSidebarSwitch();
 
   $('btnOpenSpaceModal').addEventListener('click', openCreateSpaceModal);
   $('spaceClose').addEventListener('click', () => { $('spaceOverlay').hidden = true; });

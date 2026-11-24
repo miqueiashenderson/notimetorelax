@@ -439,60 +439,39 @@
   .content-projects{max-width:none;width:100%;height:100vh;min-height:0;padding:0;overflow:hidden;}
   .content-projects .app-shell{height:100%;min-height:0;gap:0;}
   .content-projects .main-app{height:100%;min-height:0;border:0;border-radius:0;}
-  @media (min-width:769px){
-    .layout:has(.content-projects) { grid-template-columns: 1fr; }
-    .layout:has(.content-projects) > .sidebar { display:none !important; }
-    .content-projects .project-sidebar{
-      position:sticky;top:0;left:auto;bottom:auto;width:280px;min-width:280px;height:100vh;
-      max-height:100vh;background:var(--sidebar-bg);
-      border-right:1px solid var(--line);border-left:none;border-top:none;border-bottom:none;border-radius:0;
-      box-shadow:none;transform:none;opacity:1;pointer-events:auto;
-      transition:width .15s,min-width .15s;z-index:5;display:flex;
-    }
-    .content-projects .project-sidebar.open{transform:none;opacity:1;pointer-events:auto;}
-    .content-projects .app-shell.sidebar-collapsed .project-sidebar{width:72px;min-width:72px;}
-    .content-projects .app-shell.sidebar-hidden .project-sidebar{display:none;}
-  }
   .content-projects .main-topbar{padding-left:28px;padding-right:28px;}
   .content-projects .content-area{padding-left:28px;padding-right:28px;}
+  .layout:has(.content-projects) .sidebar{width:280px;min-width:280px;}
+  .layout:has(.content-projects).sidebar-collapsed{grid-template-columns:72px 1fr;}
+  .layout:has(.content-projects).sidebar-collapsed .sidebar{width:72px;min-width:72px;}
+  .layout:has(.content-projects).sidebar-collapsed .sidebar-switch-label,
+  .layout:has(.content-projects).sidebar-collapsed .sidebar-switch-hint,
+  .layout:has(.content-projects).sidebar-collapsed .sidebar-panel-head,
+  .layout:has(.content-projects).sidebar-collapsed .ws-meta,
+  .layout:has(.content-projects).sidebar-collapsed .sidebar-section-title span,
+  .layout:has(.content-projects).sidebar-collapsed .sidebar-add-btn,
+  .layout:has(.content-projects).sidebar-collapsed .sidebar-link span:not(.icon),
+  .layout:has(.content-projects).sidebar-collapsed .user-badge span:not(.user-dot),
+  .layout:has(.content-projects).sidebar-collapsed .muted-label,
+  .layout:has(.content-projects).sidebar-collapsed .tree-chevron,
+  .layout:has(.content-projects).sidebar-collapsed .space-actions,
+  .layout:has(.content-projects).sidebar-collapsed .project-children{display:none !important;}
+  .layout:has(.content-projects).sidebar-collapsed .sidebar-top-switch{padding:10px 6px 8px;}
+  .layout:has(.content-projects).sidebar-collapsed .sidebar-switch-btn{justify-content:center;padding:8px;}
+  .layout:has(.content-projects).sidebar-collapsed .sidebar-header{justify-content:center;padding:4px 6px 12px;}
+  .layout:has(.content-projects).sidebar-collapsed .sidebar-scroll{padding:12px 6px;}
+  .layout:has(.content-projects).sidebar-collapsed .sidebar-link,
+  .layout:has(.content-projects).sidebar-collapsed .space-row{justify-content:center;padding:7px;}
   @media (max-width:768px){
     .content-projects{height:calc(100dvh - var(--bottombar-h, 56px));}
-    .content-projects .project-sidebar{top:62px;left:12px;right:12px;bottom:auto;width:auto;min-width:0;max-height:calc(100dvh - 86px);}
+    .layout:has(.content-projects) .sidebar{display:none;position:fixed;top:62px;left:12px;right:12px;bottom:auto;width:auto;min-width:0;max-height:calc(100dvh - 86px);height:auto;border:1px solid var(--line);border-radius:12px;box-shadow:0 18px 48px rgba(0,0,0,.42);z-index:40;transform:translateY(-8px) scale(.98);opacity:0;pointer-events:none;transition:transform .16s ease,opacity .16s ease;}
+    .layout:has(.content-projects) .sidebar.open{display:flex;transform:translateY(0) scale(1);opacity:1;pointer-events:auto;}
     .content-projects .main-topbar{padding-left:12px;padding-right:12px;}
     .content-projects .content-area{padding-left:12px;padding-right:12px;}
   }
 </style>
 {% endblock %}
-{% block content %}
-<div class="app-shell">
-  <!-- Sidebar Lateral -->
-  <aside class="project-sidebar" id="appSidebar">
-    <div class="sidebar-top-switch">
-      <button type="button" class="sidebar-switch-btn" id="btnSidebarBackToMenu" aria-expanded="false" aria-controls="sidebarMainNav">
-        <span class="sidebar-switch-icon" aria-hidden="true">
-          <svg class="svg-icon" width="14" height="14" viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"></line><line x1="4" y1="12" x2="20" y2="12"></line><line x1="4" y1="18" x2="20" y2="18"></line></svg>
-        </span>
-        <span class="sidebar-switch-label" id="sidebarSwitchLabel">Menu principal</span>
-        <span class="sidebar-switch-hint" id="sidebarSwitchHint">outras áreas</span>
-      </button>
-    </div>
-
-    <div class="sidebar-panels" id="sidebarPanels" data-view="projects">
-      <nav class="sidebar-panel sidebar-panel-nav" id="sidebarMainNav" aria-label="Menu principal">
-        <div class="sidebar-panel-head">
-          <div class="sidebar-panel-title">Navegação</div>
-          <div class="sidebar-panel-sub">Ir para outra parte do workspace</div>
-        </div>
-        <div class="sidebar-nav-links">
-          <a href="/workspace/{{ workspace.slug }}/home" class="sidebar-link {% if active == 'home' %}active{% endif %}"><span class="icon">⌂</span><span>Início</span></a>
-          <a href="/workspace/{{ workspace.slug }}" class="sidebar-link {% if active == 'disponibilidade' %}active{% endif %}"><span class="icon">◷</span><span>Disponibilidade</span></a>
-          <a href="/workspace/{{ workspace.slug }}/escala" class="sidebar-link {% if active == 'escala' %}active{% endif %}"><span class="icon">▦</span><span>Escala</span></a>
-          <a href="/workspace/{{ workspace.slug }}/projetos" class="sidebar-link active" aria-current="page"><span class="icon">▣</span><span>Projetos</span></a>
-          <a href="/workspace/{{ workspace.slug }}/upload" class="sidebar-link {% if active == 'upload' %}active{% endif %}"><span class="icon">↑</span><span>Meu comprovante</span></a>
-        </div>
-      </nav>
-
-      <div class="sidebar-panel sidebar-panel-projects" id="sidebarProjectsContent">
+{% block sidebar_projects_panel %}
         <div class="sidebar-header">
           <div class="ws-brand" style="flex:1;min-width:0;">
             <div class="ws-avatar">{{ workspace.name[0]|upper }}</div>
@@ -502,7 +481,7 @@
             </div>
           </div>
           <button type="button" class="btn-collapse-sidebar" id="btnCollapseSidebar" title="Recolher painel" aria-label="Recolher painel">
-            <svg class="svg-icon" width="16" height="16" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"></polyline></svg>
+            <svg class="svg-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"></polyline></svg>
           </button>
         </div>
 
@@ -511,7 +490,7 @@
             <div class="sidebar-section-title">
               <span>ÁREAS</span>
               <button class="sidebar-add-btn" id="btnOpenSpaceModal" title="Criar nova área">
-                <svg class="svg-icon" width="13" height="13" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
+                <svg class="svg-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
               </button>
             </div>
             <div id="spacesTree">
@@ -519,32 +498,10 @@
             </div>
           </div>
         </div>
-      </div>
-    </div>
+{% endblock %}
 
-    <div class="sidebar-footer">
-      <div class="user-badge">
-        <span class="user-dot"></span>
-        {% if user %}
-          <span>{{ user.google_name or user.google_email }}</span>
-        {% elif debug %}
-          <span>Modo Demo Local</span>
-        {% else %}
-          <span>Sessão ativa</span>
-        {% endif %}
-      </div>
-      <div style="display:flex;gap:6px;align-items:center;">
-        {% if debug and is_admin %}
-        <span style="font:700 12px var(--mono);color:var(--cyan);background:rgba(61,219,217,.12);padding:2px 6px;border-radius:4px;">ADMIN</span>
-        {% endif %}
-        <a href="/auth/logout" class="icon-btn" title="Sair" aria-label="Sair">
-          <svg class="svg-icon" width="14" height="14" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>
-        </a>
-      </div>
-    </div>
-  </aside>
-  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
-
+{% block content %}
+<div class="app-shell">
   <!-- Área Principal -->
   <main class="main-app">
     <!-- Topbar -->

@@ -108,3 +108,37 @@ function slugify(text) {
         .slice(0, SLUG_MAX_LEN)
         .replace(/-+$/g, "");
 }
+
+function initAppSidebarSwitch() {
+    const btn = document.getElementById("btnSidebarBackToMenu");
+    const panels = document.getElementById("sidebarPanels");
+    if (!btn || !panels || btn.dataset.bound === "1") return;
+    btn.dataset.bound = "1";
+
+    function aplicar(view) {
+        const menuAberto = view === "menu";
+        panels.dataset.view = menuAberto ? "menu" : "projects";
+        btn.setAttribute("aria-expanded", menuAberto ? "true" : "false");
+        const label = document.getElementById("sidebarSwitchLabel");
+        const hint = document.getElementById("sidebarSwitchHint");
+        const icon = btn.querySelector(".sidebar-switch-icon");
+        if (label) label.textContent = menuAberto ? "Áreas e projetos" : "Menu principal";
+        if (hint) hint.textContent = menuAberto ? "voltar ao quadro" : "outras áreas";
+        if (icon) {
+            icon.innerHTML = menuAberto
+                ? '<svg class="svg-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>'
+                : '<svg class="svg-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="6" x2="20" y2="6"></line><line x1="4" y1="12" x2="20" y2="12"></line><line x1="4" y1="18" x2="20" y2="18"></line></svg>';
+        }
+    }
+
+    btn.addEventListener("click", function () {
+        const atual = panels.dataset.view || "menu";
+        aplicar(atual === "menu" ? "projects" : "menu");
+    });
+}
+
+if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", initAppSidebarSwitch);
+} else {
+    initAppSidebarSwitch();
+}

@@ -9,27 +9,78 @@
 </head>
 <body>
 <div class="layout">
-  <aside class="sidebar">
-    <div class="brand">NoTimeToRelax</div>
-    <div class="ws-name" title="{{ workspace.name }}">{{ workspace.name }}</div>
-    <nav>
-      <a href="/workspace/{{ workspace.slug }}/home" {% if active == 'home' %}aria-current="page" class="active"{% endif %}>Início</a>
-      <a href="/workspace/{{ workspace.slug }}" {% if active == 'disponibilidade' %}aria-current="page" class="active"{% endif %}>Disponibilidade</a>
-      <a href="/workspace/{{ workspace.slug }}/escala" {% if active == 'escala' %}aria-current="page" class="active"{% endif %}>Escala</a>
-      <a href="/workspace/{{ workspace.slug }}/projetos" {% if active == 'projetos' %}aria-current="page" class="active"{% endif %}>Projetos</a>
-      <a href="/workspace/{{ workspace.slug }}/upload" {% if active == 'upload' %}aria-current="page" class="active"{% endif %}>Meu comprovante</a>
-    </nav>
-    {% if user %}
-    <div class="sidebar-user" title="{{ user.google_name or user.google_email }}">
-      {% if user.google_picture %}
-      <img class="user-avatar" src="{{ user.google_picture }}" alt="" referrerpolicy="no-referrer">
-      {% else %}
-      <span class="user-avatar user-avatar-fallback">{{ (user.google_name or user.google_email or '?')[:1]|upper }}</span>
-      {% endif %}
-      <span class="user-name">{{ user.google_name or user.google_email }}</span>
+  <aside class="sidebar" id="appSidebar">
+    <div class="sidebar-top-switch">
+      <button type="button" class="sidebar-switch-btn" id="btnSidebarBackToMenu" aria-expanded="{{ 'false' if active == 'projetos' else 'true' }}" aria-controls="sidebarMainNav">
+        <span class="sidebar-switch-icon" aria-hidden="true">
+          {% if active == 'projetos' %}
+          <svg class="svg-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="4" y1="6" x2="20" y2="6"></line><line x1="4" y1="12" x2="20" y2="12"></line><line x1="4" y1="18" x2="20" y2="18"></line></svg>
+          {% else %}
+          <svg class="svg-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg>
+          {% endif %}
+        </span>
+        <span class="sidebar-switch-label" id="sidebarSwitchLabel">{{ 'Menu principal' if active == 'projetos' else 'Áreas e projetos' }}</span>
+        <span class="sidebar-switch-hint" id="sidebarSwitchHint">{{ 'outras áreas' if active == 'projetos' else 'voltar ao quadro' }}</span>
+      </button>
     </div>
-    {% endif %}
+
+    <div class="sidebar-panels" id="sidebarPanels" data-view="{{ 'projects' if active == 'projetos' else 'menu' }}">
+      <nav class="sidebar-panel sidebar-panel-nav" id="sidebarMainNav" aria-label="Menu principal">
+        <div class="sidebar-panel-head">
+          <div class="sidebar-panel-title">Navegação</div>
+          <div class="sidebar-panel-sub">Ir para outra parte do workspace</div>
+        </div>
+        <div class="sidebar-nav-links">
+          <a href="/workspace/{{ workspace.slug }}/home" class="sidebar-link {% if active == 'home' %}active{% endif %}" {% if active == 'home' %}aria-current="page"{% endif %}><span class="icon">⌂</span><span>Início</span></a>
+          <a href="/workspace/{{ workspace.slug }}" class="sidebar-link {% if active == 'disponibilidade' %}active{% endif %}" {% if active == 'disponibilidade' %}aria-current="page"{% endif %}><span class="icon">◷</span><span>Disponibilidade</span></a>
+          <a href="/workspace/{{ workspace.slug }}/escala" class="sidebar-link {% if active == 'escala' %}active{% endif %}" {% if active == 'escala' %}aria-current="page"{% endif %}><span class="icon">▦</span><span>Escala</span></a>
+          <a href="/workspace/{{ workspace.slug }}/projetos" class="sidebar-link {% if active == 'projetos' %}active{% endif %}" {% if active == 'projetos' %}aria-current="page"{% endif %}><span class="icon">▣</span><span>Projetos</span></a>
+          <a href="/workspace/{{ workspace.slug }}/upload" class="sidebar-link {% if active == 'upload' %}active{% endif %}" {% if active == 'upload' %}aria-current="page"{% endif %}><span class="icon">↑</span><span>Meu comprovante</span></a>
+        </div>
+      </nav>
+
+      <div class="sidebar-panel sidebar-panel-projects" id="sidebarProjectsContent">
+        {% block sidebar_projects_panel %}
+        <div class="sidebar-header">
+          <div class="ws-brand" style="flex:1;min-width:0;">
+            <div class="ws-avatar">{{ workspace.name[0]|upper }}</div>
+            <div class="ws-meta">
+              <div class="ws-title">{{ workspace.name }}</div>
+              <div class="ws-sub">Áreas e projetos</div>
+            </div>
+          </div>
+        </div>
+        <div class="sidebar-scroll">
+          <div class="sidebar-projects-cta">
+            Acesse <a href="/workspace/{{ workspace.slug }}/projetos">Projetos</a> para ver e gerenciar suas áreas e projetos.
+          </div>
+        </div>
+        {% endblock %}
+      </div>
+    </div>
+
+    <div class="sidebar-footer">
+      <div class="user-badge" title="{{ (user.google_name or user.google_email) if user else '' }}">
+        <span class="user-dot"></span>
+        {% if user %}
+          <span>{{ user.google_name or user.google_email }}</span>
+        {% elif debug %}
+          <span>Modo Demo Local</span>
+        {% else %}
+          <span>Sessão ativa</span>
+        {% endif %}
+      </div>
+      <div style="display:flex;gap:6px;align-items:center;">
+        {% if debug and is_admin %}
+        <span style="font:700 12px var(--mono);color:var(--cyan);background:rgba(61,219,217,.12);padding:2px 6px;border-radius:4px;">ADMIN</span>
+        {% endif %}
+        <a href="/auth/logout" class="icon-btn" title="Sair" aria-label="Sair">
+          <svg class="svg-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path><polyline points="16 17 21 12 16 7"></polyline><line x1="21" y1="12" x2="9" y2="12"></line></svg>
+        </a>
+      </div>
+    </div>
   </aside>
+  <div class="sidebar-backdrop" id="sidebarBackdrop" hidden></div>
   <main class="content{% if active == 'projetos' %} content-projects{% endif %}">
     {% if user %}
     <div class="mobile-user" title="{{ user.google_name or user.google_email }}">
