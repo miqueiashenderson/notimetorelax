@@ -19,8 +19,28 @@
       <a href="/workspace/{{ workspace.slug }}/projetos" {% if active == 'projetos' %}aria-current="page" class="active"{% endif %}>Projetos</a>
       <a href="/workspace/{{ workspace.slug }}/upload" {% if active == 'upload' %}aria-current="page" class="active"{% endif %}>Meu comprovante</a>
     </nav>
+    {% if user %}
+    <div class="sidebar-user" title="{{ user.google_name or user.google_email }}">
+      {% if user.google_picture %}
+      <img class="user-avatar" src="{{ user.google_picture }}" alt="" referrerpolicy="no-referrer">
+      {% else %}
+      <span class="user-avatar user-avatar-fallback">{{ (user.google_name or user.google_email or '?')[:1]|upper }}</span>
+      {% endif %}
+      <span class="user-name">{{ user.google_name or user.google_email }}</span>
+    </div>
+    {% endif %}
   </aside>
   <main class="content{% if active == 'projetos' %} content-projects{% endif %}">
+    {% if user %}
+    <div class="mobile-user" title="{{ user.google_name or user.google_email }}">
+      {% if user.google_picture %}
+      <img class="user-avatar" src="{{ user.google_picture }}" alt="" referrerpolicy="no-referrer">
+      {% else %}
+      <span class="user-avatar user-avatar-fallback">{{ (user.google_name or user.google_email or '?')[:1]|upper }}</span>
+      {% endif %}
+      <span class="user-name">{{ user.google_name or user.google_email }}</span>
+    </div>
+    {% endif %}
     {% block content %}{% endblock %}
   </main>
 </div>

@@ -765,6 +765,7 @@ async def upload_page(request: Request, slug: str):
     return templates.TemplateResponse(
         request=request, name="upload.html", context={
             "workspace": ws.to_dict(),
+            "user": user.to_dict() if user else None,
             "user_name": user.google_name if user else "",
             "active": "upload",
         }

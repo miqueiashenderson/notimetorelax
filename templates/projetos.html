@@ -98,7 +98,10 @@
     padding:12px 20px 10px;border-bottom:1px solid var(--line);background:var(--bg);
     display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;flex:none;
   }
-  .topbar-left{display:flex;align-items:center;gap:12px;min-width:0;}
+  .topbar-left{display:flex;align-items:center;gap:12px;min-width:0;flex:1;}
+  .topbar-user{margin-left:auto;display:flex;align-items:center;flex:none;}
+  .topbar-user .user-avatar{width:30px;height:30px;border-radius:50%;object-fit:cover;border:1px solid var(--line);background:var(--surface-3);}
+  .topbar-user .user-avatar-fallback{display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:var(--cyan);font-family:var(--mono);}
   .mobile-menu-btn{display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:40px;background:none;border:1px solid transparent;border-radius:6px;color:var(--fg);font-size:18px;cursor:pointer;}
   .mobile-menu-btn:hover{border-color:var(--line);color:var(--cyan);}
   .breadcrumbs{font:12px var(--mono);color:var(--dim);margin-bottom:3px;}
@@ -496,6 +499,15 @@
             {% endif %}
           </div>
         </div>
+        {% if user %}
+        <div class="topbar-user" title="{{ user.google_name or user.google_email }}">
+          {% if user.google_picture %}
+          <img class="user-avatar" src="{{ user.google_picture }}" alt="" referrerpolicy="no-referrer">
+          {% else %}
+          <span class="user-avatar user-avatar-fallback">{{ (user.google_name or user.google_email or '?')[:1]|upper }}</span>
+          {% endif %}
+        </div>
+        {% endif %}
       </div>
 
       <div class="tabs" role="tablist">
