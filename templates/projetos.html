@@ -169,13 +169,14 @@
   }
   .toolbar select, .toolbar input, .filter-panel select, .filter-panel input{
     background:var(--surface-2);color:var(--fg);border:1px solid var(--line);
-    border-radius:6px;padding:6px 9px;font:12px var(--sans);outline:none;
+    border-radius:6px;padding:6px 9px;font:12px var(--sans);outline:none;transition:border-color .15s, box-shadow .15s;
   }
   .toolbar select:focus, .toolbar input:focus, .filter-panel select:focus, .filter-panel input:focus{border-color:var(--cyan);}
   .spacer{flex:1;}
   .filter-panel{
     padding:0 20px 10px;border-bottom:1px solid var(--line-subtle);background:var(--surface);
     display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;flex:none;
+    animation:fadeIn .12s ease-out;
   }
   .filter-panel[hidden]{display:none;}
   .filter-field{display:flex;flex-direction:column;gap:4px;font:11px var(--mono);color:var(--dim);text-transform:uppercase;letter-spacing:.04em;}
@@ -380,8 +381,8 @@
   .sprint-empty-hint{font-size:12px;color:var(--dim);margin-top:8px;line-height:1.45;}
 
   /* Modals */
-  .overlay{position:fixed;inset:0;background:rgba(0,0,0,.65);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;z-index:100;padding:16px;}
-  .modal{background:var(--surface);border:1px solid var(--line);border-radius:10px;width:min(660px,100%);max-width:none;padding:0;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 12px 40px rgba(0,0,0,.5);}
+  .overlay{position:fixed;inset:0;background:rgba(0,0,0,.65);backdrop-filter:blur(3px);display:flex;align-items:center;justify-content:center;z-index:100;padding:16px;animation:fadeIn .15s ease-out;}
+  .modal{background:var(--surface);border:1px solid var(--line);border-radius:10px;width:min(660px,100%);max-width:none;padding:0;max-height:90vh;display:flex;flex-direction:column;box-shadow:0 12px 40px rgba(0,0,0,.5);animation:modalIn .18s ease-out;}
   .modal-head{display:flex;align-items:center;gap:10px;padding:14px 18px;border-bottom:1px solid var(--line);}
   .modal-head h2{margin:0;font-size:14.5px;flex:1;font-weight:700;}
   .modal-body{padding:16px 18px;overflow-y:auto;display:flex;flex-direction:column;gap:14px;}
@@ -389,7 +390,7 @@
   label.field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--dim);font-family:var(--mono);text-transform:uppercase;letter-spacing:.04em;}
   .field input, .field select, .field textarea{
     background:var(--surface-2);color:var(--fg);border:1px solid var(--line);border-radius:6px;
-    padding:8px 10px;font:12.5px var(--sans);outline:none;
+    padding:8px 10px;font:12.5px var(--sans);outline:none;transition:border-color .15s, box-shadow .15s;
   }
   .field input:focus, .field select:focus, .field textarea:focus{border-color:var(--cyan);}
   .field textarea{resize:vertical;line-height:1.5;}
