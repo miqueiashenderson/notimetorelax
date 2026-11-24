@@ -106,6 +106,30 @@ def test_botao_3_barras_existe_apenas_no_mobile():
     )
 
 
+def test_board_rola_com_dedo_e_drag_e_apenas_desktop():
+    """No celular o dedo deve rolar o board; arrastar cartões é coisa de desktop."""
+    js = (ROOT / "static" / "projetos.js").read_text()
+    html = (ROOT / "templates" / "projetos.html").read_text()
+
+    assert "bindDragToque" not in js, "o drag por toque deve ter sido removido"
+    assert "pointerdown" not in js and "pointermove" not in js, (
+        "handlers de pointer que bloqueavam o scroll devem ter sido removidos"
+    )
+    assert "cartaoArrastavel()" in js, "draggable deve ser desligado no touch"
+    assert "(hover:none)" in js, "a detecção de touch deve usar hover:none"
+
+    regras_cartao = re.findall(r"\.card\{([^}]*)\}", html)
+    assert regras_cartao, "CSS .card não encontrado"
+    assert any("touch-action:pan-x pan-y" in regra for regra in regras_cartao), (
+        "touch-action:none impedia o scroll horizontal do board"
+    )
+
+    toque = re.search(r"@media \(hover:none\)\{(.*?)\n  \}", html, re.S)
+    assert toque, "bloco @media (hover:none) não encontrado"
+    assert "scroll-snap-type:none" in toque.group(1), "snap atrapalha o gesto de rolar"
+    assert ".card-grip,.drag-handle{display:none;}" in toque.group(1)
+
+
 def test_projetos_cta_novo_projeto_para_admin(client, workspace, members, session):
     user = _login(client, "owner-sub", "owner@example.com", "Owner")
     workspace.owner_id = user.id

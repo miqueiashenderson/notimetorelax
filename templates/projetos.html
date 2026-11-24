@@ -293,7 +293,13 @@
     opacity:0;transition:opacity .15s ease;
   }
   .board-shell.pode-rolar::after{opacity:1;}
-  .board{display:flex;gap:12px;align-items:flex-start;overflow-x:auto;padding-bottom:16px;scroll-snap-type:x proximity;}
+  .board{display:flex;gap:12px;align-items:flex-start;overflow-x:auto;padding-bottom:16px;scroll-snap-type:x proximity;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;}
+  /* Toque: sem arrastar card (só desktop) — o dedo deve rolar o board livremente. */
+  @media (hover:none){
+    .board{scroll-snap-type:none;}
+    .card{cursor:default;}
+    .card-grip,.drag-handle{display:none;}
+  }
   .column{background:var(--surface);border:1px solid var(--line);border-radius:9px;min-width:280px;width:280px;flex:none;display:flex;flex-direction:column;max-height:calc(100vh - 250px);scroll-snap-align:start;}
   .column.drag-over{border-color:var(--cyan);box-shadow:0 0 0 1px var(--cyan) inset;}
   .column-head{display:flex;align-items:center;gap:7px;padding:10px 12px;border-bottom:1px solid var(--line);}
@@ -308,7 +314,7 @@
     .board-shell::after{display:none;}
   }
 
-  .card{background:var(--surface-2);border:1px solid var(--line);border-radius:7px;padding:10px;margin-bottom:0;cursor:grab;touch-action:none;}
+  .card{background:var(--surface-2);border:1px solid var(--line);border-radius:7px;padding:10px;margin-bottom:0;cursor:grab;touch-action:pan-x pan-y;}
   .card:hover{border-color:#484852;}
   .card:active{cursor:grabbing;}
   .card:focus-visible{outline:2px solid var(--cyan);outline-offset:2px;}

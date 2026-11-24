@@ -76,7 +76,6 @@ let FILTER_PANEL_ABERTO = false;
 let ULTIMO_PROJETO_CARREGADO = null;
 const ESPACOS_RECOLHIDOS = new Set();
 let SPACE_MEMBERS = [];
-let toqueArraste = { timer: null, ativo: false, taskId: null, origem: null, coluna: null };
 
 function $(id) { return document.getElementById(id); }
 
@@ -1437,6 +1436,12 @@ function comoArray(valor) {
   return resultado;
 }
 
+function cartaoArrastavel() {
+  let permitido = true;
+  if (window.matchMedia && window.matchMedia('(hover:none)').matches) permitido = false;
+  return permitido;
+}
+
 function responsaveisDaTarefa(t) {
   const lista = [];
   const vistos = new Set();
@@ -1514,7 +1519,7 @@ function renderCard(t) {
 
   const titulo = esc(t.title);
   return (
-    '<div class="card" draggable="true" data-task-id="' + t.id + '" tabindex="0" role="button" aria-label="Abrir tarefa: ' + titulo + '" title="' + titulo + '">' +
+    '<div class="card" draggable="' + (cartaoArrastavel() ? 'true' : 'false') + '" data-task-id="' + t.id + '" tabindex="0" role="button" aria-label="Abrir tarefa: ' + titulo + '" title="' + titulo + '">' +
       '<div class="card-top">' +
         dot +
         '<div class="card-title' + doneClass + '">' + titulo + '</div>' +
@@ -2484,88 +2489,7 @@ function encerrarSprint(id) {
 function limparEstadoArraste() {
   document.querySelectorAll('.column').forEach(c => c.classList.remove('drag-over'));
   document.querySelectorAll('.card.dragging').forEach(c => c.classList.remove('dragging'));
-  if (toqueArraste.timer) {
-    clearTimeout(toqueArraste.timer);
-  }
-  toqueArraste = { timer: null, ativo: false, taskId: null, origem: null, coluna: null };
   draggedTaskId = null;
-}
-
-function colunaNoPonto(x, y) {
-  const elementos = document.elementsFromPoint(x, y);
-  let coluna = null;
-  for (let i = 0; i < elementos.length && !coluna; i += 1) {
-    const alvo = elementos[i];
-    if (alvo.closest) coluna = alvo.closest('.column');
-  }
-  return coluna;
-}
-
-function bindDragToque() {
-  document.addEventListener('pointerdown', e => {
-    if (e.pointerType === 'touch') {
-      const card = e.target.closest('.card');
-      const board = $('board');
-      if (card && board && board.contains(card)) {
-        limparEstadoArraste();
-        toqueArraste.origem = { x: e.clientX, y: e.clientY };
-        toqueArraste.taskId = Number(card.dataset.taskId);
-        toqueArraste.timer = setTimeout(() => {
-          toqueArraste.ativo = true;
-          draggedTaskId = toqueArraste.taskId;
-          card.classList.add('dragging');
-          if (typeof navigator.vibrate === 'function') navigator.vibrate(15);
-        }, 320);
-      }
-    }
-  });
-
-  document.addEventListener('pointermove', e => {
-    if (e.pointerType === 'touch' && toqueArraste.timer && toqueArraste.origem) {
-      const dx = e.clientX - toqueArraste.origem.x;
-      const dy = e.clientY - toqueArraste.origem.y;
-      if (Math.abs(dx) > 10 || Math.abs(dy) > 10) {
-        clearTimeout(toqueArraste.timer);
-        toqueArraste.timer = null;
-      }
-    }
-    if (toqueArraste.ativo) {
-      e.preventDefault();
-      const coluna = colunaNoPonto(e.clientX, e.clientY);
-      if (coluna !== toqueArraste.coluna) {
-        document.querySelectorAll('.column').forEach(c => c.classList.remove('drag-over'));
-        if (coluna) coluna.classList.add('drag-over');
-        toqueArraste.coluna = coluna;
-      }
-    }
-  }, { passive: false });
-
-  document.addEventListener('pointerup', async e => {
-    if (e.pointerType === 'touch') {
-      const estavaAtivo = toqueArraste.ativo;
-      const coluna = toqueArraste.coluna;
-      const taskId = draggedTaskId;
-      if (estavaAtivo && coluna && taskId) {
-        dragMoved = true;
-        limparEstadoArraste();
-        await moverTask(taskId, { column_id: Number(coluna.dataset.columnId) });
-      } else {
-        limparEstadoArraste();
-        if (estavaAtivo) dragMoved = true;
-      }
-      if (estavaAtivo) {
-        setTimeout(() => { dragMoved = false; }, 250);
-      }
-    }
-  });
-
-  document.addEventListener('pointercancel', e => {
-    if (e.pointerType === 'touch') limparEstadoArraste();
-  });
-
-  document.addEventListener('contextmenu', e => {
-    if (toqueArraste.ativo) e.preventDefault();
-  });
 }
 
 function bindDrag() {
@@ -2611,8 +2535,6 @@ function bindDrag() {
     await moverTask(taskId, { column_id: colId });
     setTimeout(() => { dragMoved = false; }, 250);
   });
-
-  bindDragToque();
 }
 
 async function moverTask(taskId, payload) {
