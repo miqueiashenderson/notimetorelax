@@ -2907,6 +2907,123 @@ def mark_notification_read(notification_id: int, workspace_id: int, user_id):
 # ─── Métricas ───────────────────────────────────────────────────────────────
 
 
+def _data_iso(valor):
+    resultado = None
+    if isinstance(valor, str) and len(valor) >= 10:
+        try:
+            resultado = date.fromisoformat(valor[:10])
+        except ValueError:
+            resultado = None
+    return resultado
+
+
+def _idade_em_dias(tarefa, hoje):
+    dias = 0
+    inicio = _data_iso(tarefa.created_at)
+    if inicio is not None:
+        dias = max(0, (hoje - inicio).days)
+    return dias
+
+
+def _entregas_por_dia(tarefas_concluidas, dias=14):
+    hoje = date.today()
+    serie = {}
+    for offset in range(dias - 1, -1, -1):
+        serie[(hoje - timedelta(days=offset)).isoformat()] = 0
+    for tarefa in tarefas_concluidas:
+        dia = (tarefa.completed_at or "")[:10]
+        if dia in serie:
+            serie[dia] += 1
+    return [{"date": dia, "completed": serie[dia]} for dia in sorted(serie)]
+
+
+def _resumo_prazos(tarefas, projeto_nomes=None, limite=5):
+    hoje = date.today()
+    prazo = hoje + timedelta(days=7)
+    iminentes = []
+    sem_prazo = 0
+    for tarefa in tarefas:
+        vencimento = _data_iso(tarefa.due_date)
+        if vencimento is None:
+            sem_prazo += 1
+        elif vencimento >= hoje and vencimento <= prazo:
+            nome_projeto = ""
+            if projeto_nomes is not None:
+                nome_projeto = projeto_nomes.get(tarefa.project_id, "")
+            iminentes.append({
+                "id": tarefa.id,
+                "title": tarefa.title,
+                "due_date": tarefa.due_date[:10],
+                "priority": tarefa.priority,
+                "project_name": nome_projeto,
+            })
+    iminentes.sort(key=lambda item: (item["due_date"], item["title"].lower()))
+    return {
+        "soon": len(iminentes),
+        "without_due": sem_prazo,
+        "upcoming": iminentes[:limite],
+    }
+
+
+def _resumo_etiquetas(sess, tarefas, workspace_id):
+    contador = {}
+    ids = [tarefa.id for tarefa in tarefas]
+    if ids:
+        etiquetas = {
+            etiqueta.id: etiqueta
+            for etiqueta in sess.query(Label).filter_by(workspace_id=workspace_id).all()
+        }
+        vinculos = sess.query(TaskLabel).filter(TaskLabel.task_id.in_(ids)).all()
+        for vinculo in vinculos:
+            etiqueta = etiquetas.get(vinculo.label_id)
+            if etiqueta is not None:
+                item = contador.setdefault(
+                    etiqueta.name,
+                    {"name": etiqueta.name, "color": etiqueta.color, "count": 0},
+                )
+                item["count"] += 1
+    return sorted(contador.values(), key=lambda item: (-item["count"], item["name"].lower()))
+
+
+def _resumo_esforco(sess, tarefas, membros_map):
+    ids = [tarefa.id for tarefa in tarefas]
+    total_segundos = 0
+    com_tempo = 0
+    por_membro = {}
+    por_usuario = {}
+    for info in membros_map.values():
+        if info.get("user_id"):
+            por_usuario[info["user_id"]] = info
+    if ids:
+        entradas = sess.query(TimeEntry).filter(TimeEntry.task_id.in_(ids)).all()
+        tarefas_com_tempo = set()
+        for entrada in entradas:
+            segundos = max(0, int(entrada.duration_seconds or 0))
+            total_segundos += segundos
+            tarefas_com_tempo.add(entrada.task_id)
+            info = por_usuario.get(entrada.user_id)
+            nome = info["name"] if info is not None else "Sem membro"
+            cor = info["color"] if info is not None else "#9a9aa4"
+            registro = por_membro.setdefault(
+                nome, {"name": nome, "color": cor, "seconds": 0}
+            )
+            registro["seconds"] += segundos
+        com_tempo = len(tarefas_com_tempo)
+    return {
+        "tracked_hours": round(total_segundos / 3600, 1),
+        "estimated_points": round(sum(float(t.estimate or 0) for t in tarefas), 1),
+        "tasks_with_time": com_tempo,
+        "by_member": [
+            {
+                "name": item["name"],
+                "color": item["color"],
+                "hours": round(item["seconds"] / 3600, 1),
+            }
+            for item in sorted(por_membro.values(), key=lambda item: -item["seconds"])
+        ],
+    }
+
+
 def get_project_metrics(project_id: int, workspace_id: int, days: int = 14):
     with Session(get_engine()) as sess:
         projeto = _projeto_do_workspace(sess, project_id, workspace_id)
@@ -3026,6 +3143,78 @@ def get_project_metrics(project_id: int, workspace_id: int, days: int = 14):
             })
         carga_lista.sort(key=lambda item: (-item["estimate"], -item["count"]))
 
+        wip = []
+        for coluna in por_coluna:
+            na_coluna = [t for t in abertas if t.column_id == coluna["id"]]
+            idades = [_idade_em_dias(t, hoje) for t in na_coluna]
+            mais_antiga = 0
+            if idades:
+                mais_antiga = max(idades)
+            wip.append({
+                "id": coluna["id"],
+                "name": coluna["name"],
+                "open": len(na_coluna),
+                "oldest_days": mais_antiga,
+            })
+
+        idades_abertas = [_idade_em_dias(t, hoje) for t in abertas]
+        mais_antiga = 0
+        if idades_abertas:
+            mais_antiga = max(idades_abertas)
+        aging = {
+            "over_7_days": sum(1 for dias in idades_abertas if dias > 7),
+            "over_30_days": sum(1 for dias in idades_abertas if dias > 30),
+            "oldest_days": mais_antiga,
+        }
+
+        pontualidade = {"on_time": 0, "late": 0, "without_due": 0}
+        for tarefa in concluidas:
+            if not tarefa.due_date:
+                pontualidade["without_due"] += 1
+            elif (tarefa.completed_at or "")[:10] <= tarefa.due_date[:10]:
+                pontualidade["on_time"] += 1
+            else:
+                pontualidade["late"] += 1
+
+        restante = 0
+        if burndown:
+            restante = burndown[-1]["remaining"]
+        media_diaria = 0.0
+        if throughput:
+            media_diaria = sum(throughput.values()) / len(throughput)
+        dias_estimados = 0
+        if media_diaria > 0:
+            dias_estimados = int(-(-restante // media_diaria))
+        previsao = None
+        if restante > 0 and dias_estimados > 0:
+            previsao = (hoje + timedelta(days=dias_estimados)).isoformat()
+        forecast = {
+            "remaining": restante,
+            "average_per_day": round(media_diaria, 2),
+            "days": dias_estimados,
+            "eta": previsao,
+        }
+
+        nomes_dias = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"]
+        entregas_semana = [{"day": nome, "count": 0} for nome in nomes_dias]
+        for tarefa in concluidas:
+            dia_conclusao = _data_iso(tarefa.completed_at)
+            if dia_conclusao is not None:
+                entregas_semana[dia_conclusao.weekday()]["count"] += 1
+
+        ids_abertas = {t.id for t in abertas}
+        bloqueadas = 0
+        if ids_abertas:
+            dependencias = (
+                sess.query(TaskDependency)
+                .filter(TaskDependency.task_id.in_(ids_abertas))
+                .all()
+            )
+            for dependencia in dependencias:
+                anterior = sess.query(Task).filter_by(id=dependencia.depends_on_task_id).first()
+                if anterior is not None and not anterior.completed_at:
+                    bloqueadas += 1
+
         return {
             "totals": {
                 "total": len(tarefas),
@@ -3041,6 +3230,18 @@ def get_project_metrics(project_id: int, workspace_id: int, days: int = 14):
             "velocity": velocity,
             "cycle_time_days": round(sum(ciclo) / len(ciclo), 1) if ciclo else None,
             "workload": carga_lista,
+            "wip": wip,
+            "aging": aging,
+            "deadlines": _resumo_prazos(abertas),
+            "punctuality": pontualidade,
+            "forecast": forecast,
+            "effort": _resumo_esforco(sess, tarefas, membros),
+            "by_label": _resumo_etiquetas(sess, tarefas, workspace_id),
+            "deliveries_by_weekday": entregas_semana,
+            "dependencies": {
+                "blocked": bloqueadas,
+                "with_parent": sum(1 for t in abertas if t.parent_task_id),
+            },
         }
 
 
@@ -3192,6 +3393,29 @@ def get_workspace_dashboard_metrics(workspace_id: int):
 
         completion_rate = round((len(concluidas) / total_tasks * 100), 1) if total_tasks > 0 else 0.0
 
+        nomes_projetos = {p.id: p.name for p in projetos}
+        prioridades = []
+        for prioridade in PRIORITIES:
+            prioridades.append({
+                "priority": prioridade,
+                "count": sum(1 for t in tarefas if t.priority == prioridade),
+            })
+
+        pontualidade = {"on_time": 0, "late": 0, "without_due": 0}
+        for tarefa in concluidas:
+            if not tarefa.due_date:
+                pontualidade["without_due"] += 1
+            elif (tarefa.completed_at or "")[:10] <= tarefa.due_date[:10]:
+                pontualidade["on_time"] += 1
+            else:
+                pontualidade["late"] += 1
+
+        for resumo in projects_summary:
+            resumo["overdue"] = sum(
+                1 for t in abertas
+                if t.project_id == resumo["id"] and t.due_date and t.due_date < hoje
+            )
+
         return {
             "totals": {
                 "total_projects": len(projeto_ids),
@@ -3207,6 +3431,11 @@ def get_workspace_dashboard_metrics(workspace_id: int):
             "areas": areas_list,
             "teams": areas_list,
             "projects": projects_summary,
+            "throughput": _entregas_por_dia(concluidas),
+            "deadlines": _resumo_prazos(abertas, nomes_projetos),
+            "by_priority": prioridades,
+            "by_label": _resumo_etiquetas(sess, tarefas, workspace_id),
+            "punctuality": pontualidade,
         }
 
 

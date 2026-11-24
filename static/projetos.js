@@ -2052,6 +2052,104 @@ function graficoPrioridades(serie) {
   return html;
 }
 
+function cartaoPrazos(prazos, atrasadas) {
+  const dados = prazos || {};
+  const iminentes = Array.isArray(dados.upcoming) ? dados.upcoming : [];
+  let itens = '';
+  for (let i = 0; i < iminentes.length; i += 1) {
+    const tarefa = iminentes[i];
+    itens += '<li>' +
+      '<span class="deadline-date">' + esc(metricaDataCurta(tarefa.due_date)) + '</span>' +
+      '<span class="deadline-title" title="' + esc(tarefa.title) + '">' + esc(tarefa.title) + '</span>' +
+      '<span class="deadline-project">' + esc(tarefa.priority) + '</span>' +
+    '</li>';
+  }
+  if (!itens) itens = '<li class="chart-empty-inline">Nenhum prazo próximo.</li>';
+  return '<div class="deadline-counts">' +
+      '<div><strong class="text-red">' + esc(metricaNumero(atrasadas)) + '</strong><span>atrasadas</span></div>' +
+      '<div><strong class="text-yellow">' + esc(metricaNumero(dados.soon)) + '</strong><span>vence em 7d</span></div>' +
+      '<div><strong class="text-dim">' + esc(metricaNumero(dados.without_due)) + '</strong><span>sem prazo</span></div>' +
+    '</div>' +
+    '<ul class="deadline-list">' + itens + '</ul>';
+}
+
+function cartaoWip(wip, aging, dependencias) {
+  const idade = aging || {};
+  const dep = dependencias || {};
+  let nota = 'Tarefa mais antiga: ' + metricaNumero(idade.oldest_days) + ' dia(s)';
+  if (metricaNumero(dep.blocked) > 0) {
+    nota += ' · ' + metricaNumero(dep.blocked) + ' bloqueada(s)';
+  }
+  return barrasHorizontais(wip || [], {
+    valor: 'open',
+    rotulo: 'name',
+    cor: function () { return '#f1c21b'; },
+    detalhe: function (item) {
+      let texto = metricaNumero(item.open) + ' aberta(s)';
+      if (metricaNumero(item.oldest_days) > 0) {
+        texto += ' · ' + metricaNumero(item.oldest_days) + 'd';
+      }
+      return texto;
+    },
+  }) + '<div class="chart-note">' + esc(nota) + '</div>';
+}
+
+function cartaoPontualidade(pontualidade) {
+  const dados = pontualidade || {};
+  const noPrazo = metricaNumero(dados.on_time);
+  const atrasados = metricaNumero(dados.late);
+  const semPrazo = metricaNumero(dados.without_due);
+  let base = noPrazo + atrasados + semPrazo;
+  if (base <= 0) base = 1;
+  return '<div class="stack-bar">' +
+      '<span class="seg done" style="width:' + metricaPercentual(noPrazo, base) + '%"></span>' +
+      '<span class="seg overdue" style="width:' + metricaPercentual(atrasados, base) + '%"></span>' +
+      '<span class="seg muted" style="width:' + metricaPercentual(semPrazo, base) + '%"></span>' +
+    '</div>' +
+    '<ul class="donut-legend compact">' +
+      '<li><span class="legend-dot done"></span><span>No prazo</span><b>' + noPrazo + '</b></li>' +
+      '<li><span class="legend-dot overdue"></span><span>Com atraso</span><b>' + atrasados + '</b></li>' +
+      '<li><span class="legend-dot muted"></span><span>Sem prazo</span><b>' + semPrazo + '</b></li>' +
+    '</ul>';
+}
+
+function chipsEtiquetas(itens) {
+  let html = '<div class="label-chips">';
+  const etiquetas = Array.isArray(itens) ? itens : [];
+  for (let i = 0; i < etiquetas.length; i += 1) {
+    const etiqueta = etiquetas[i];
+    const cor = metricaCor(etiqueta.color, 'var(--cyan)');
+    html += '<span class="label-chip">' +
+      '<span class="label-dot" style="background:' + cor + '"></span>' +
+      esc(etiqueta.name) + ' <b>' + metricaNumero(etiqueta.count) + '</b>' +
+    '</span>';
+  }
+  if (!etiquetas.length) {
+    html += '<span class="chart-empty-inline">Nenhuma etiqueta em uso.</span>';
+  }
+  return html + '</div>';
+}
+
+function cartaoEsforco(esforco) {
+  const dados = esforco || {};
+  const horas = metricaNumero(dados.tracked_hours);
+  const pontos = metricaNumero(dados.estimated_points);
+  let nota = 'Sem registros de tempo neste projeto.';
+  if (metricaNumero(dados.tasks_with_time) > 0) {
+    nota = metricaNumero(dados.tasks_with_time) + ' tarefa(s) com tempo registrado';
+  }
+  const linhas = barrasHorizontais(dados.by_member || [], {
+    valor: 'hours',
+    rotulo: 'name',
+    cor: function (item) { return item.color; },
+    detalhe: function (item) { return metricaNumero(item.hours) + 'h'; },
+  });
+  return '<div class="effort-summary">' +
+      '<div><strong>' + horas + 'h</strong><span>tempo registrado</span></div>' +
+      '<div><strong>' + pontos + '</strong><span>pontos estimados</span></div>' +
+    '</div>' + linhas + '<div class="chart-note">' + esc(nota) + '</div>';
+}
+
 function painelMetricasProjeto(dados) {
   const t = dados.totals || {};
   const total = metricaNumero(t.total);
@@ -2074,10 +2172,16 @@ function painelMetricasProjeto(dados) {
     graficoThroughput(dados.throughput),
     'wide'
   );
+  let notaPrevisao = '';
+  const previsao = dados.forecast || {};
+  if (previsao.eta) {
+    notaPrevisao = '<div class="chart-note">Previsão: ' + esc(metricaDataCurta(previsao.eta)) +
+      ' · média ' + metricaNumero(previsao.average_per_day) + '/dia</div>';
+  }
   const burndown = cartaoMetrica(
     'Burn-down da sprint',
     nomeSprint,
-    graficoBurndown(dados.burndown, dados.active_sprint),
+    graficoBurndown(dados.burndown, dados.active_sprint) + notaPrevisao,
     ''
   );
   const colunas = cartaoMetrica(
@@ -2125,10 +2229,52 @@ function painelMetricasProjeto(dados) {
     }) + '<div class="chart-note">' + cicloTexto + '</div>',
     ''
   );
+  const prazos = cartaoMetrica(
+    'Prazos e atenção',
+    'próximos 7 dias',
+    cartaoPrazos(dados.deadlines, t.overdue),
+    ''
+  );
+  const wip = cartaoMetrica(
+    'WIP e idade das tarefas',
+    'gargalos',
+    cartaoWip(dados.wip, dados.aging, dados.dependencies),
+    ''
+  );
+  const pontualidade = cartaoMetrica(
+    'Pontualidade',
+    'entregas',
+    cartaoPontualidade(dados.punctuality),
+    ''
+  );
+  const etiquetas = cartaoMetrica(
+    'Etiquetas',
+    'distribuição',
+    chipsEtiquetas(dados.by_label),
+    ''
+  );
+  const esforco = cartaoMetrica(
+    'Esforço registrado',
+    'horas vs pontos',
+    cartaoEsforco(dados.effort),
+    ''
+  );
+  const semana = cartaoMetrica(
+    'Entregas por dia da semana',
+    'padrão da equipe',
+    barrasHorizontais(dados.deliveries_by_weekday || [], {
+      valor: 'count',
+      rotulo: 'day',
+      cor: function () { return '#be95ff'; },
+      detalhe: function (item) { return metricaNumero(item.count) + ' entrega(s)'; },
+    }),
+    ''
+  );
 
   return '<div class="metrics-dashboard">' + kpis +
-    '<div class="metrics-charts">' + throughput + burndown + colunas +
-    prioridades + carga + velocidade + '</div></div>';
+    '<div class="metrics-charts">' + throughput + burndown + prazos + wip +
+    pontualidade + colunas + prioridades + etiquetas + semana + carga +
+    esforco + velocidade + '</div></div>';
 }
 
 async function carregarMetricas() {

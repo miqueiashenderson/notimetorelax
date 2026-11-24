@@ -642,6 +642,15 @@ class TestEscalaEMetricas:
         assert dados["by_column"]
         assert len(dados["by_priority"]) == 4
         assert isinstance(dados["cycle_time_days"], (int, float))
+        assert len(dados["wip"]) >= 1
+        assert "aging" in dados
+        assert "deadlines" in dados
+        assert "punctuality" in dados
+        assert "forecast" in dados
+        assert "effort" in dados
+        assert "by_label" in dados
+        assert "deliveries_by_weekday" in dados
+        assert "dependencies" in dados
 
     def test_atividade_registrada(self, client, workspace, members):
         projeto = _projeto(client, workspace.slug)

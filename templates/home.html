@@ -22,6 +22,19 @@
     {% if maior_pontuacao > 0 %}{% set max_pontos = maior_pontuacao %}{% endif %}
   {% endif %}
 {% endif %}
+{% set tendencia = metrics.throughput if metrics else [] %}
+{% set max_entregas = (tendencia | map(attribute='completed') | max) or 1 %}
+{% set prazos = metrics.deadlines if metrics else {} %}
+{% set pontualidade = metrics.punctuality if metrics else {} %}
+{% set pontual = pontualidade.on_time or 0 %}
+{% set tardio = pontualidade.late or 0 %}
+{% set sem_prazo = pontualidade.without_due or 0 %}
+{% set base_pontual = (pontual + tardio + sem_prazo) or 1 %}
+{% set pct_pontual = (pontual / base_pontual * 100) | round(1) %}
+{% set prioridades = metrics.by_priority if metrics else [] %}
+{% set max_prioridade = (prioridades | map(attribute='count') | max) or 1 %}
+{% set cores_prioridade = {'baixa': '#42be65', 'media': '#4589ff', 'alta': '#f1c21b', 'urgente': '#ee5396'} %}
+{% set etiquetas = metrics.by_label if metrics else [] %}
 
 <header class="page-head">
   <div>
@@ -114,6 +127,10 @@
         <span class="seg open" style="width: {{ pct_abertas }}%"></span>
         <span class="seg overdue" style="width: {{ pct_atrasadas }}%"></span>
       </div>
+      <div class="estimate-line">
+        <span>Pontos entregues</span>
+        <strong>{{ tot.done_estimate or 0 }} / {{ tot.total_estimate or 0 }}</strong>
+      </div>
     </div>
 
     <div class="metrics-grid">
@@ -136,6 +153,108 @@
         <span class="metric-label">Atrasadas</span>
         <span class="metric-value">{{ atrasadas }}</span>
         <span class="metric-sub">requer atenção</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Tendências, prazos e distribuições -->
+<section class="section-block">
+  <div class="section-header">
+    <h2>Tendências e Atenção</h2>
+    <span class="badge">últimos 14 dias</span>
+  </div>
+  <div class="insights-grid">
+    <div class="chart-card">
+      <div class="chart-head">
+        <h3>Entregas por dia</h3>
+        <span class="badge-accent">{{ tendencia | sum(attribute='completed') }} entregas</span>
+      </div>
+      <div class="trend-bars">
+        {% for dia in tendencia %}
+        <div class="trend-bar" title="{{ dia.date }}: {{ dia.completed }} concluída(s)">
+          <span class="trend-fill" style="height: {{ (dia.completed / max_entregas * 100) | round(1) }}%"></span>
+        </div>
+        {% endfor %}
+      </div>
+      <div class="chart-foot">
+        <span>{{ tendencia[0].date[5:] if tendencia else '' }}</span>
+        <span>hoje</span>
+      </div>
+    </div>
+
+    <div class="chart-card">
+      <div class="chart-head">
+        <h3>Prazos e atenção</h3>
+        <span class="badge">{{ prazos.soon or 0 }} próximos</span>
+      </div>
+      <div class="deadline-counts">
+        <div><strong class="text-red">{{ atrasadas }}</strong><span>atrasadas</span></div>
+        <div><strong class="text-yellow">{{ prazos.soon or 0 }}</strong><span>vence em 7d</span></div>
+        <div><strong class="text-dim">{{ prazos.without_due or 0 }}</strong><span>sem prazo</span></div>
+      </div>
+      <ul class="deadline-list">
+        {% for tarefa in prazos.upcoming or [] %}
+        <li>
+          <span class="deadline-date">{{ tarefa.due_date[5:] }}</span>
+          <span class="deadline-title" title="{{ tarefa.title }}">{{ tarefa.title }}</span>
+          <span class="deadline-project">{{ tarefa.project_name }}</span>
+        </li>
+        {% else %}
+        <li class="chart-empty-inline">Nenhum prazo próximo.</li>
+        {% endfor %}
+      </ul>
+    </div>
+
+    <div class="chart-card">
+      <div class="chart-head">
+        <h3>Pontualidade</h3>
+        <span class="badge-accent">{{ pct_pontual }}%</span>
+      </div>
+      <div class="stack-bar">
+        <span class="seg done" style="width: {{ (pontual / base_pontual * 100) | round(1) }}%"></span>
+        <span class="seg overdue" style="width: {{ (tardio / base_pontual * 100) | round(1) }}%"></span>
+        <span class="seg muted" style="width: {{ (sem_prazo / base_pontual * 100) | round(1) }}%"></span>
+      </div>
+      <ul class="donut-legend compact">
+        <li><span class="legend-dot done"></span><span>No prazo</span><b>{{ pontual }}</b></li>
+        <li><span class="legend-dot overdue"></span><span>Com atraso</span><b>{{ tardio }}</b></li>
+        <li><span class="legend-dot muted"></span><span>Sem prazo</span><b>{{ sem_prazo }}</b></li>
+      </ul>
+    </div>
+
+    <div class="chart-card">
+      <div class="chart-head">
+        <h3>Prioridades</h3>
+        <span class="badge">{{ total_tarefas }} tarefa(s)</span>
+      </div>
+      <div class="hbar-list compact">
+        {% for p in prioridades %}
+        <div class="hbar-row">
+          <span class="hbar-label">{{ p.priority | capitalize }}</span>
+          <span class="hbar-track">
+            <span class="hbar-fill" style="width: {{ (p.count / max_prioridade * 100) | round(1) }}%; background: {{ cores_prioridade[p.priority] }};"></span>
+          </span>
+          <span class="hbar-value">{{ p.count }}</span>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="chart-card">
+      <div class="chart-head">
+        <h3>Etiquetas em uso</h3>
+        <span class="badge">{{ etiquetas | length }}</span>
+      </div>
+      <div class="label-chips">
+        {% for l in etiquetas %}
+        <span class="label-chip">
+          <span class="label-dot" style="background: {{ l.color }};"></span>
+          {{ l.name }} <b>{{ l.count }}</b>
+        </span>
+        {% else %}
+        <span class="chart-empty-inline">Nenhuma etiqueta em uso.</span>
+        {% endfor %}
       </div>
     </div>
   </div>
@@ -254,7 +373,10 @@
           <span class="project-bar-track">
             <span class="project-bar-fill" style="width: {{ p.rate }}%; background: {{ p.color }};"></span>
           </span>
-          <span class="project-bar-value">{{ p.done }}/{{ p.total }}</span>
+          <span class="project-bar-value">
+            {{ p.done }}/{{ p.total }}
+            {% if p.overdue %}<span class="overdue-badge" title="{{ p.overdue }} atrasada(s)">{{ p.overdue }}</span>{% endif %}
+          </span>
         </a>
         {% endfor %}
       </div>

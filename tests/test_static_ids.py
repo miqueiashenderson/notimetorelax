@@ -28,10 +28,16 @@ def test_painel_de_metricas_renderiza_todos_os_graficos():
     corpo = painel.group(1)
     for chave in (
         "throughput", "burndown", "by_column", "by_priority",
-        "workload", "velocity", "cycle_time_days",
+        "workload", "velocity", "cycle_time_days", "deadlines", "wip",
+        "aging", "dependencies", "punctuality", "forecast", "effort",
+        "by_label", "deliveries_by_weekday",
     ):
         assert "dados." + chave in corpo, f"gráfico não usa {chave}"
 
-    for funcao in ("graficoThroughput", "graficoBurndown", "graficoPrioridades", "barrasHorizontais"):
+    for funcao in (
+        "graficoThroughput", "graficoBurndown", "graficoPrioridades",
+        "barrasHorizontais", "cartaoPrazos", "cartaoWip",
+        "cartaoPontualidade", "chipsEtiquetas", "cartaoEsforco",
+    ):
         assert "function " + funcao in js, f"falta o renderizador {funcao}"
     assert "<svg" in js, "os gráficos de linha e rosca devem usar SVG puro"

@@ -23,6 +23,20 @@ def test_home_graficos_usam_dados_das_metricas(client, workspace, members):
     assert 'class="area-stack"' in html
     assert 'class="project-bars"' in html
     assert "Progresso por projeto" in html
+    assert 'class="insights-grid"' in html
+    assert 'class="trend-bars"' in html
+    assert "Prazos e atenção" in html
+    assert "Pontualidade" in html
+    assert "Prioridades" in html
+    assert "Etiquetas em uso" in html
+
+    metricas = projects_db.get_workspace_dashboard_metrics(workspace.id)
+    assert len(metricas["throughput"]) == 14
+    assert "deadlines" in metricas
+    assert "by_priority" in metricas
+    assert "by_label" in metricas
+    assert "punctuality" in metricas
+    assert "overdue" in metricas["projects"][0]
 
 
 def test_home_renders_and_onboarding(client, workspace, members):
