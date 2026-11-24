@@ -671,10 +671,7 @@
       </label>
       <label class="filter-field"><span>Sprint</span><select id="filterSprint" aria-label="Filtrar por sprint"><option value="">Todas</option><option value="none">Sem sprint</option></select></label>
       <label class="filter-field"><span>Label</span>
-        <div style="display:flex;gap:6px;align-items:center;">
-          <select id="filterLabel" aria-label="Filtrar por label"><option value="">Todas</option></select>
-          <button class="btn btn-sm btn-ghost" id="btnManageLabelsFromFilter" type="button" title="Gerenciar labels">Gerenciar</button>
-        </div>
+        <select id="filterLabel" aria-label="Filtrar por label"><option value="">Todas</option></select>
       </label>
       {% if user %}
       <div class="filter-field" id="filterSaveWrap" hidden><span>Salvar filtro atual</span>

@@ -43,6 +43,16 @@ def test_painel_de_metricas_renderiza_todos_os_graficos():
     assert "<svg" in js, "os gráficos de linha e rosca devem usar SVG puro"
 
 
+def test_gerenciar_labels_tem_um_unico_gatilho_no_painel_de_filtros():
+    html = (ROOT / "templates" / "projetos.html").read_text()
+    js = (ROOT / "static" / "projetos.js").read_text()
+    painel = html.split('id="filterPanel"', 1)[1].split('id="activeFilterChips"', 1)[0]
+    assert 'id="btnManageLabels"' in html
+    assert "btnManageLabelsFromFilter" not in html
+    assert ">Gerenciar<" not in painel
+    assert "btnManageLabelsFromFilter" not in js
+
+
 def test_painel_de_metricas_agrupa_graficos_por_tema():
     js = (ROOT / "static" / "projetos.js").read_text()
     html = (ROOT / "templates" / "projetos.html").read_text()

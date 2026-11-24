@@ -3188,8 +3188,6 @@ function bindEvents() {
 
   const btnManageLabels = $('btnManageLabels');
   if (btnManageLabels) btnManageLabels.addEventListener('click', abrirLabelsModal);
-  const btnManageLabelsFromFilter = $('btnManageLabelsFromFilter');
-  if (btnManageLabelsFromFilter) btnManageLabelsFromFilter.addEventListener('click', abrirLabelsModal);
   const labelsClose = $('labelsClose');
   if (labelsClose) labelsClose.addEventListener('click', fecharLabelsModal);
   const labelsDone = $('labelsDone');
