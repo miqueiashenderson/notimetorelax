@@ -29,6 +29,9 @@ def test_home_graficos_usam_dados_das_metricas(client, workspace, members):
     assert "Pontualidade" in html
     assert "Prioridades" in html
     assert "Etiquetas em uso" in html
+    assert 'class="priority-composition"' in html
+    assert 'class="priority-rows"' in html
+    assert "alta prioridade ou urgente" in html
 
     metricas = projects_db.get_workspace_dashboard_metrics(workspace.id)
     assert len(metricas["throughput"]) == 14
@@ -37,6 +40,15 @@ def test_home_graficos_usam_dados_das_metricas(client, workspace, members):
     assert "by_label" in metricas
     assert "punctuality" in metricas
     assert "overdue" in metricas["projects"][0]
+
+
+def test_home_dashboard_tem_hierarquia_visual(client, workspace, members):
+    html = client.get(f"/workspace/{workspace.slug}/home").text
+    assert 'class="section-heading"' in html
+    assert 'class="section-icon"' in html
+    assert 'class="module-icon"' in html
+    assert 'class="chart-card hero"' in html
+    assert html.count('class="chart-card card-wide"') == 2
 
 
 def test_home_renders_and_onboarding(client, workspace, members):

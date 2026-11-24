@@ -28,6 +28,7 @@ from database import (
     remove_workspace_admin,
 )
 from extractor import extrair_de_pdf_bytes, title_case, SLOTS
+from app.core.date_format import formatar_data_br, formatar_data_hora_br
 import projects_db
 from projects_db import PRIORITIES
 
@@ -457,6 +458,8 @@ app = FastAPI(title="NoTimeToRelax")
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 templates = Jinja2Templates(directory=os.path.join(BASE_DIR, "templates"))
+templates.env.filters["data"] = formatar_data_br
+templates.env.filters["data_hora"] = formatar_data_hora_br
 templates.env.auto_reload = DEBUG
 if DEBUG:
     templates.env.cache_size = 0

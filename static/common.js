@@ -10,6 +10,30 @@ function esc(s) {
         .replace(/'/g, "&#39;");
 }
 
+function fmtData(valor) {
+    let texto = "";
+    if (typeof valor === "string" && valor.length >= 10) {
+        const parte = valor.slice(0, 10);
+        if (/^\d{4}-\d{2}-\d{2}$/.test(parte)) {
+            texto = parte.slice(8, 10) + "/" + parte.slice(5, 7) + "/" + parte.slice(0, 4);
+        } else {
+            texto = valor;
+        }
+    } else if (valor) {
+        texto = String(valor);
+    }
+    return texto;
+}
+
+function fmtDataHora(valor) {
+    let texto = fmtData(valor);
+    if (typeof valor === "string" && valor.length >= 16 &&
+        /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(valor)) {
+        texto += " " + valor.slice(11, 13) + ":" + valor.slice(14, 16);
+    }
+    return texto;
+}
+
 async function fetchJSON(url, options) {
     const response = await fetch(url, Object.assign({ credentials: "same-origin" }, options || {}));
     let data = null;

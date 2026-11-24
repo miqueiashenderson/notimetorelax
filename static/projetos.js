@@ -92,17 +92,6 @@ async function api(url, opts) {
 const JSONHDR = { 'Content-Type': 'application/json' };
 function base() { return '/api/workspace/' + encodeURIComponent(WS); }
 
-function fmtDate(iso) {
-  if (!iso) return '';
-  const partes = String(iso).slice(0, 10).split('-');
-  return partes.length === 3 ? partes[2] + '/' + partes[1] : iso;
-}
-function fmtDateTime(iso) {
-  if (!iso) return '';
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return iso;
-  return d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-}
 function toIsoDate(d) {
   if (!d) return null;
   return String(d).slice(0, 10);
@@ -825,7 +814,7 @@ function renderNotificacoes() {
       const payload = item.payload || {};
       const mensagem = payload.message || payload.title || 'Atualização em um projeto.';
       return '<button type="button" class="notification-item' + (item.read ? '' : ' unread') + '" data-notification-id="' + item.id + '" data-task-id="' + (payload.task_id || '') + '">' +
-        esc(mensagem) + '<small>' + fmtDateTime(item.created_at) + '</small></button>';
+        esc(mensagem) + '<small>' + fmtDataHora(item.created_at) + '</small></button>';
     }).join('');
   }
 }
@@ -1498,7 +1487,7 @@ function renderCard(t) {
     let prazoClass = 'due';
     if (t.overdue) prazoClass += ' overdue';
     else if (t.due_date === hojeStr) prazoClass += ' today';
-    meta += '<span class="' + prazoClass + '" title="Prazo final">' + svgIcon('calendar', 12) + ' ' + fmtDate(t.due_date) + '</span>';
+    meta += '<span class="' + prazoClass + '" title="Prazo final">' + svgIcon('calendar', 12) + ' ' + fmtData(t.due_date) + '</span>';
   }
   if (t.checklist_total) {
     const allDone = t.checklist_done === t.checklist_total;
@@ -1554,7 +1543,7 @@ function renderBacklog() {
         const dot = '<span class="priority-dot" style="background:' + pMeta.color + '"></span>';
         const resp = htmlResponsaveis(t);
         const prazo = t.due_date
-          ? '<span class="due' + (t.overdue ? ' overdue' : '') + '">' + svgIcon('calendar', 12) + ' ' + fmtDate(t.due_date) + '</span>'
+          ? '<span class="due' + (t.overdue ? ' overdue' : '') + '">' + svgIcon('calendar', 12) + ' ' + fmtData(t.due_date) + '</span>'
           : '';
         const sprintOpts = '<option value="">Sem sprint</option>' +
           SPRINTS.filter(s => s.status !== 'closed').map(s =>
@@ -1604,7 +1593,7 @@ function renderTaskList() {
     const linhas = tarefas.map(tarefa => {
       const prioridade = PRIORITY_META[tarefa.priority] || PRIORITY_META.media;
       let prazo = '—';
-      if (tarefa.due_date) prazo = fmtDate(tarefa.due_date);
+      if (tarefa.due_date) prazo = fmtData(tarefa.due_date);
       if (tarefa.overdue) prazo = 'Atrasada · ' + prazo;
       const responsavel = textoResponsaveis(tarefa);
       return '<div class="task-list-row">' +
@@ -1677,9 +1666,12 @@ function renderCalendar() {
   if (!container) return;
   const ano = CALENDAR_CURSOR.getFullYear();
   const mes = CALENDAR_CURSOR.getMonth();
-  const nomeMes = CALENDAR_CURSOR.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+  const ultimoDia = new Date(ano, mes + 1, 0);
+  const mesTexto = String(mes + 1).padStart(2, '0');
+  const nomeMes = '01/' + mesTexto + '/' + ano + ' – ' +
+    String(ultimoDia.getDate()).padStart(2, '0') + '/' + mesTexto + '/' + ano;
   const monthLabel = $('calendarMonth');
-  if (monthLabel) monthLabel.textContent = nomeMes.charAt(0).toUpperCase() + nomeMes.slice(1);
+  if (monthLabel) monthLabel.textContent = nomeMes;
   const tarefasPorData = {};
   tarefasDaLista().filter(tarefa => tarefa.due_date).forEach(tarefa => {
     if (!tarefasPorData[tarefa.due_date]) tarefasPorData[tarefa.due_date] = [];
@@ -1792,7 +1784,7 @@ function renderTaskTree() {
         '<rect class="tree-svg-priority" x="' + node.x + '" y="' + node.y + '" width="5" height="' + altura + '" rx="3" style="fill:' + esc(prioridade.color) + '"/>' +
         '<text class="tree-svg-toggle" data-toggle-tree="' + tarefa.id + '" x="' + (node.x + 16) + '" y="' + (node.y + 23) + '">' + esc(indicador) + '</text>' +
         '<text class="tree-svg-title" x="' + (node.x + 32) + '" y="' + (node.y + 25) + '">' + linhas.slice(0, 3).map((texto, indice) => '<tspan x="' + (node.x + 32) + '" dy="' + (indice ? 17 : 0) + '">' + esc(texto) + '</tspan>').join('') + '</text>' +
-        '<text class="tree-svg-meta" x="' + (node.x + 16) + '" y="' + (node.y + 75) + '">' + esc(tarefa._columnName || 'Backlog') + (tarefa.due_date ? ' · ' + esc(fmtDate(tarefa.due_date)) : '') + '</text>' +
+        '<text class="tree-svg-meta" x="' + (node.x + 16) + '" y="' + (node.y + 75) + '">' + esc(tarefa._columnName || 'Backlog') + (tarefa.due_date ? ' · ' + esc(fmtData(tarefa.due_date)) : '') + '</text>' +
       '</g>';
     });
     svg += '</g></svg>';
@@ -1816,7 +1808,7 @@ function renderSprints() {
         const total = s.task_count || 0;
         const done = s.done_count || 0;
         const pct = total ? Math.round((done / total) * 100) : 0;
-        const datas = (s.starts_on ? fmtDate(s.starts_on) : '—') + ' até ' + (s.ends_on ? fmtDate(s.ends_on) : '—');
+        const datas = (s.starts_on ? fmtData(s.starts_on) : '—') + ' até ' + (s.ends_on ? fmtData(s.ends_on) : '—');
 
         let actions = '';
         if (s.status === 'planned') {
@@ -1870,14 +1862,6 @@ function metricaPercentual(parte, total) {
   return Math.round(valor * 10) / 10;
 }
 
-function metricaDataCurta(iso) {
-  let texto = '';
-  if (typeof iso === 'string' && iso.length >= 10) {
-    texto = iso.slice(5).replace('-', '/');
-  }
-  return texto;
-}
-
 function metricaCor(valor, fallback) {
   let cor = fallback;
   if (typeof valor === 'string') {
@@ -1905,6 +1889,15 @@ function cartaoKpi(titulo, valor, detalhe, classeExtra) {
     '<span class="kpi-label">' + esc(titulo) + '</span>' +
     '<strong class="kpi-value">' + esc(valor) + '</strong>' +
     '<span class="kpi-detail">' + esc(detalhe) + '</span>' +
+  '</div>';
+}
+
+function cabecalhoSecaoMetricas(titulo, descricao, selo) {
+  let badge = '';
+  if (selo) badge = '<span class="badge">' + esc(selo) + '</span>';
+  return '<div class="metrics-section-head">' +
+    '<div><h3>' + esc(titulo) + '</h3><p>' + esc(descricao) + '</p></div>' +
+    badge +
   '</div>';
 }
 
@@ -1954,16 +1947,16 @@ function graficoThroughput(serie) {
     let barras = '';
     for (let i = 0; i < dias.length; i += 1) {
       const altura = Math.max(2, metricaPercentual(valores[i], maximo));
-      const data = metricaDataCurta(dias[i].date);
-      barras += '<div class="vbar" title="' + esc(dias[i].date) + ': ' + valores[i] + ' concluídas">' +
+      const data = fmtData(dias[i].date);
+      barras += '<div class="vbar" title="' + esc(fmtData(dias[i].date)) + ': ' + valores[i] + ' concluídas">' +
         '<span class="vbar-fill" style="height:' + altura + '%"></span>' +
         '<span class="vbar-label">' + esc(data) + '</span>' +
       '</div>';
     }
     html = '<div class="vchart"><div class="vchart-bars">' + barras + '</div>' +
-      '<div class="chart-foot"><span>' + esc(metricaDataCurta(dias[0].date)) + '</span>' +
+      '<div class="chart-foot"><span>' + esc(fmtData(dias[0].date)) + '</span>' +
       '<span>Máx. ' + maximo + '/dia · Total ' + total + '</span>' +
-      '<span>' + esc(metricaDataCurta(dias[dias.length - 1].date)) + '</span>' +
+      '<span>' + esc(fmtData(dias[dias.length - 1].date)) + '</span>' +
       '</div></div>';
   }
   return html;
@@ -2006,9 +1999,9 @@ function graficoBurndown(serie, sprint) {
         '<polyline class="lc-ideal" points="' + ideal + '"></polyline>' +
         '<polyline class="lc-line" points="' + pontos + '"></polyline>' +
       '</svg>' +
-      '<div class="chart-foot"><span>' + esc(metricaDataCurta(dias[0].date)) + '</span>' +
+      '<div class="chart-foot"><span>' + esc(fmtData(dias[0].date)) + '</span>' +
       '<span>' + restante + ' restante(s)</span>' +
-      '<span>' + esc(metricaDataCurta(dias[dias.length - 1].date)) + '</span>' +
+      '<span>' + esc(fmtData(dias[dias.length - 1].date)) + '</span>' +
       '</div>' + nota +
     '</div>';
   }
@@ -2059,7 +2052,7 @@ function cartaoPrazos(prazos, atrasadas) {
   for (let i = 0; i < iminentes.length; i += 1) {
     const tarefa = iminentes[i];
     itens += '<li>' +
-      '<span class="deadline-date">' + esc(metricaDataCurta(tarefa.due_date)) + '</span>' +
+      '<span class="deadline-date">' + esc(fmtData(tarefa.due_date)) + '</span>' +
       '<span class="deadline-title" title="' + esc(tarefa.title) + '">' + esc(tarefa.title) + '</span>' +
       '<span class="deadline-project">' + esc(tarefa.priority) + '</span>' +
     '</li>';
@@ -2175,7 +2168,7 @@ function painelMetricasProjeto(dados) {
   let notaPrevisao = '';
   const previsao = dados.forecast || {};
   if (previsao.eta) {
-    notaPrevisao = '<div class="chart-note">Previsão: ' + esc(metricaDataCurta(previsao.eta)) +
+    notaPrevisao = '<div class="chart-note">Previsão: ' + esc(fmtData(previsao.eta)) +
       ' · média ' + metricaNumero(previsao.average_per_day) + '/dia</div>';
   }
   const burndown = cartaoMetrica(
@@ -2271,10 +2264,26 @@ function painelMetricasProjeto(dados) {
     ''
   );
 
-  return '<div class="metrics-dashboard">' + kpis +
-    '<div class="metrics-charts">' + throughput + burndown + prazos + wip +
-    pontualidade + colunas + prioridades + etiquetas + semana + carga +
-    esforco + velocidade + '</div></div>';
+  const visaoGeral = '<section class="metrics-group" style="--group-accent: var(--cyan);">' +
+    cabecalhoSecaoMetricas('Visão geral', 'Volume e ritmo de entrega do projeto', 'tempo real') +
+    kpis +
+    '<div class="metrics-charts">' + throughput + '</div>' +
+  '</section>';
+  const fluxoPrazos = '<section class="metrics-group" style="--group-accent: var(--yellow);">' +
+    cabecalhoSecaoMetricas('Fluxo e prazos', 'Como o trabalho avança e onde ele se acumula', 'kanban e sprint') +
+    '<div class="metrics-charts">' + burndown + prazos + wip + colunas + '</div>' +
+  '</section>';
+  const distribuicao = '<section class="metrics-group" style="--group-accent: var(--purple);">' +
+    cabecalhoSecaoMetricas('Distribuição e qualidade', 'Prioridades, etiquetas e padrão das entregas', 'qualidade') +
+    '<div class="metrics-charts">' + pontualidade + prioridades + etiquetas + semana + '</div>' +
+  '</section>';
+  const pessoasEsforco = '<section class="metrics-group" style="--group-accent: var(--green);">' +
+    cabecalhoSecaoMetricas('Pessoas e esforço', 'Carga, tempo registrado e histórico de sprints', 'equipe') +
+    '<div class="metrics-charts">' + carga + esforco + velocidade + '</div>' +
+  '</section>';
+
+  return '<div class="metrics-dashboard">' + visaoGeral + fluxoPrazos +
+    distribuicao + pessoasEsforco + '</div>';
 }
 
 async function carregarMetricas() {
@@ -2322,7 +2331,7 @@ async function carregarAtividade() {
         const alvo = a.payload && a.payload.name ? ' ' + esc(a.payload.name) : '';
         return (
           '<div class="comment-box">' +
-            '<div class="comment-meta"><strong>' + esc(ator) + '</strong> ' + esc(acao) + alvo + ' · ' + fmtDateTime(a.created_at) + '</div>' +
+            '<div class="comment-meta"><strong>' + esc(ator) + '</strong> ' + esc(acao) + alvo + ' · ' + fmtDataHora(a.created_at) + '</div>' +
           '</div>'
         );
       }).join('');
@@ -2460,7 +2469,7 @@ function renderTaskModal() {
 
     const comentarios = (t.comments || []).map(c =>
       '<div class="comment-box">' +
-        '<div class="comment-meta"><strong>' + esc(c.author) + '</strong> · ' + fmtDateTime(c.created_at) + '</div>' +
+        '<div class="comment-meta"><strong>' + esc(c.author) + '</strong> · ' + fmtDataHora(c.created_at) + '</div>' +
         '<div>' + (c.body_html || esc(c.body)) + '</div>' +
       '</div>'
     ).join('') || '<div style="font-size:12px;color:var(--dim);">Nenhum comentário ainda.</div>';

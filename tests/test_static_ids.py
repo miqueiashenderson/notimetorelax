@@ -41,3 +41,20 @@ def test_painel_de_metricas_renderiza_todos_os_graficos():
     ):
         assert "function " + funcao in js, f"falta o renderizador {funcao}"
     assert "<svg" in js, "os gráficos de linha e rosca devem usar SVG puro"
+
+
+def test_painel_de_metricas_agrupa_graficos_por_tema():
+    js = (ROOT / "static" / "projetos.js").read_text()
+    html = (ROOT / "templates" / "projetos.html").read_text()
+
+    assert "function cabecalhoSecaoMetricas(" in js
+    assert 'class="metrics-group"' in js
+    for titulo in (
+        "Visão geral",
+        "Fluxo e prazos",
+        "Distribuição e qualidade",
+        "Pessoas e esforço",
+    ):
+        assert titulo in js, f"seção de métricas ausente: {titulo}"
+    assert ".metrics-section-head" in html
+    assert ".metrics-group" in html

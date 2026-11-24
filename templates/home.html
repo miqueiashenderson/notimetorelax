@@ -1,6 +1,27 @@
 {% extends "base.html" %}
 {% block title %}Início — {{ workspace.name }}{% endblock %}
 {% block content %}
+{% macro ico(nome) -%}
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  {%- if nome == 'calendar' -%}
+  <rect x="3" y="5" width="18" height="16" rx="2"></rect><line x1="8" y1="3" x2="8" y2="7"></line><line x1="16" y1="3" x2="16" y2="7"></line><line x1="3" y1="10" x2="21" y2="10"></line>
+  {%- elif nome == 'clock' -%}
+  <circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 16 14"></polyline>
+  {%- elif nome == 'folder' -%}
+  <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+  {%- elif nome == 'file' -%}
+  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline>
+  {%- elif nome == 'pulse' -%}
+  <path d="M3 12h4l3-8 4 16 3-8h4"></path>
+  {%- elif nome == 'trend' -%}
+  <polyline points="3 17 9 11 13 15 21 7"></polyline><polyline points="15 7 21 7 21 13"></polyline>
+  {%- elif nome == 'trophy' -%}
+  <path d="M8 21h8"></path><line x1="12" y1="17" x2="12" y2="21"></line><path d="M7 4h10v5a5 5 0 0 1-10 0z"></path><path d="M7 6H4v2a3 3 0 0 0 3 3"></path><path d="M17 6h3v2a3 3 0 0 1-3 3"></path>
+  {%- elif nome == 'grid' -%}
+  <rect x="3" y="3" width="7" height="7" rx="1"></rect><rect x="14" y="3" width="7" height="7" rx="1"></rect><rect x="3" y="14" width="7" height="7" rx="1"></rect><rect x="14" y="14" width="7" height="7" rx="1"></rect>
+  {%- endif -%}
+</svg>
+{%- endmacro %}
 {# Valores derivados dos dados já calculados em get_workspace_dashboard_metrics #}
 {% set tot = metrics.totals if metrics else {} %}
 {% set total_tarefas = tot.total_tasks or 0 %}
@@ -34,6 +55,7 @@
 {% set prioridades = metrics.by_priority if metrics else [] %}
 {% set max_prioridade = (prioridades | map(attribute='count') | max) or 1 %}
 {% set cores_prioridade = {'baixa': '#42be65', 'media': '#4589ff', 'alta': '#f1c21b', 'urgente': '#ee5396'} %}
+{% set prioridade_critica = prioridades | selectattr('priority', 'in', ['alta', 'urgente']) | map(attribute='count') | sum %}
 {% set etiquetas = metrics.by_label if metrics else [] %}
 
 <header class="page-head">
@@ -50,12 +72,6 @@
       <span class="stat-value">{{ member_count }}</span>
       <span class="stat-label">membro(s)</span>
     </div>
-    {% if metrics and metrics.totals.total_tasks > 0 %}
-    <div class="stat">
-      <span class="stat-value">{{ metrics.totals.completion_rate }}%</span>
-      <span class="stat-label">conclusão</span>
-    </div>
-    {% endif %}
   </div>
 </header>
 
@@ -69,23 +85,23 @@
 <!-- Módulos de Acesso Rápido -->
 <section class="section-block">
   <div class="module-grid">
-    <a class="module-card" href="/workspace/{{ workspace.slug }}">
-      <span class="module-icon">📅</span>
+    <a class="module-card" style="--card-accent: var(--cyan);" href="/workspace/{{ workspace.slug }}">
+      <span class="module-icon">{{ ico('calendar') }}</span>
       <h2>Disponibilidade</h2>
       <p>Veja a grade semanal de horários livres e ocupados da equipe.</p>
     </a>
-    <a class="module-card" href="/workspace/{{ workspace.slug }}/escala">
-      <span class="module-icon">🗓️</span>
+    <a class="module-card" style="--card-accent: var(--blue);" href="/workspace/{{ workspace.slug }}/escala">
+      <span class="module-icon">{{ ico('clock') }}</span>
       <h2>Escala</h2>
       <p>Organize turnos de trabalho, equipes e cobertura por horário.</p>
     </a>
-    <a class="module-card" href="/workspace/{{ workspace.slug }}/projetos">
-      <span class="module-icon">📋</span>
+    <a class="module-card" style="--card-accent: var(--purple);" href="/workspace/{{ workspace.slug }}/projetos">
+      <span class="module-icon">{{ ico('folder') }}</span>
       <h2>Projetos</h2>
       <p>Acompanhe backlog, sprints, quadro Kanban e tarefas.</p>
     </a>
-    <a class="module-card" href="/workspace/{{ workspace.slug }}/upload">
-      <span class="module-icon">📄</span>
+    <a class="module-card" style="--card-accent: var(--green);" href="/workspace/{{ workspace.slug }}/upload">
+      <span class="module-icon">{{ ico('file') }}</span>
       <h2>Meu comprovante</h2>
       <p>Envie ou atualize o PDF de matrícula para preencher seus horários.</p>
     </a>
@@ -95,12 +111,18 @@
 <!-- Dashboard Geral de Projetos -->
 <section class="section-block">
   <div class="section-header">
-    <h2>Visão Geral de Demandas</h2>
+    <div class="section-heading" style="--section-accent: var(--cyan);">
+      <span class="section-icon">{{ ico('pulse') }}</span>
+      <div>
+        <h2>Visão Geral de Demandas</h2>
+        <span class="section-caption">Volume, progresso e saúde das entregas do workspace</span>
+      </div>
+    </div>
     <span class="badge">{{ metrics.totals.total_projects if metrics else 0 }} projeto(s) ativo(s)</span>
   </div>
 
   <div class="overview-grid">
-    <div class="chart-card">
+    <div class="chart-card hero">
       <div class="chart-head">
         <h3>Saúde das entregas</h3>
         <span class="badge-accent">{{ total_tarefas }} tarefa(s)</span>
@@ -161,29 +183,35 @@
 <!-- Tendências, prazos e distribuições -->
 <section class="section-block">
   <div class="section-header">
-    <h2>Tendências e Atenção</h2>
+    <div class="section-heading" style="--section-accent: var(--yellow);">
+      <span class="section-icon">{{ ico('trend') }}</span>
+      <div>
+        <h2>Tendências e Atenção</h2>
+        <span class="section-caption">O que aconteceu e o que precisa de olhar agora</span>
+      </div>
+    </div>
     <span class="badge">últimos 14 dias</span>
   </div>
   <div class="insights-grid">
-    <div class="chart-card">
+    <div class="chart-card card-wide">
       <div class="chart-head">
         <h3>Entregas por dia</h3>
         <span class="badge-accent">{{ tendencia | sum(attribute='completed') }} entregas</span>
       </div>
       <div class="trend-bars">
         {% for dia in tendencia %}
-        <div class="trend-bar" title="{{ dia.date }}: {{ dia.completed }} concluída(s)">
+        <div class="trend-bar" title="{{ dia.date | data }}: {{ dia.completed }} concluída(s)">
           <span class="trend-fill" style="height: {{ (dia.completed / max_entregas * 100) | round(1) }}%"></span>
         </div>
         {% endfor %}
       </div>
       <div class="chart-foot">
-        <span>{{ tendencia[0].date[5:] if tendencia else '' }}</span>
+        <span>{{ tendencia[0].date | data if tendencia else '' }}</span>
         <span>hoje</span>
       </div>
     </div>
 
-    <div class="chart-card">
+    <div class="chart-card card-wide">
       <div class="chart-head">
         <h3>Prazos e atenção</h3>
         <span class="badge">{{ prazos.soon or 0 }} próximos</span>
@@ -196,7 +224,7 @@
       <ul class="deadline-list">
         {% for tarefa in prazos.upcoming or [] %}
         <li>
-          <span class="deadline-date">{{ tarefa.due_date[5:] }}</span>
+          <span class="deadline-date">{{ tarefa.due_date | data }}</span>
           <span class="deadline-title" title="{{ tarefa.title }}">{{ tarefa.title }}</span>
           <span class="deadline-project">{{ tarefa.project_name }}</span>
         </li>
@@ -228,17 +256,30 @@
         <h3>Prioridades</h3>
         <span class="badge">{{ total_tarefas }} tarefa(s)</span>
       </div>
-      <div class="hbar-list compact">
+      {% if prioridades %}
+      <div class="priority-composition" title="Composição das tarefas por prioridade">
         {% for p in prioridades %}
-        <div class="hbar-row">
-          <span class="hbar-label">{{ p.priority | capitalize }}</span>
-          <span class="hbar-track">
-            <span class="hbar-fill" style="width: {{ (p.count / max_prioridade * 100) | round(1) }}%; background: {{ cores_prioridade[p.priority] }};"></span>
-          </span>
-          <span class="hbar-value">{{ p.count }}</span>
+        {% if p.count > 0 %}
+        <span class="priority-seg" style="width: {{ (p.count / base_total * 100) | round(1) }}%; background: {{ cores_prioridade[p.priority] }};" title="{{ p.priority | capitalize }}: {{ p.count }} tarefa(s)"></span>
+        {% endif %}
+        {% endfor %}
+      </div>
+      <div class="priority-rows">
+        {% for p in prioridades %}
+        <div class="priority-row">
+          <span class="priority-name"><span class="prio-dot" style="background: {{ cores_prioridade[p.priority] }};"></span>{{ p.priority | capitalize }}</span>
+          <span class="priority-track"><span class="priority-fill" style="width: {{ (p.count / max_prioridade * 100) | round(1) }}%; background: {{ cores_prioridade[p.priority] }};"></span></span>
+          <span class="priority-count">{{ p.count }}</span>
+          <span class="priority-pct">{{ (p.count / base_total * 100) | round(0) | int }}%</span>
         </div>
         {% endfor %}
       </div>
+      <div class="chart-note priority-note">
+        <strong>{{ prioridade_critica }}</strong> de {{ total_tarefas }} tarefa(s) são alta prioridade ou urgente
+      </div>
+      {% else %}
+      <div class="chart-empty-inline">Nenhuma prioridade registrada.</div>
+      {% endif %}
     </div>
 
     <div class="chart-card">
@@ -265,7 +306,13 @@
   <!-- Ranking de Produtividade -->
   <section class="section-block ranking-section">
     <div class="section-header">
-      <h2>🏆 Ranking da Equipe</h2>
+      <div class="section-heading" style="--section-accent: var(--yellow);">
+        <span class="section-icon">{{ ico('trophy') }}</span>
+        <div>
+          <h2>Ranking da Equipe</h2>
+          <span class="section-caption">Entregas, pontualidade e pontos por membro</span>
+        </div>
+      </div>
       <span class="badge-accent">Leaderboard</span>
     </div>
 
@@ -312,14 +359,20 @@
   <!-- Desempenho por Área e Projetos -->
   <section class="section-block teams-section">
     <div class="section-header">
-      <h2>Desempenho por Área</h2>
+      <div class="section-heading" style="--section-accent: var(--purple);">
+        <span class="section-icon">{{ ico('grid') }}</span>
+        <div>
+          <h2>Desempenho por Área</h2>
+          <span class="section-caption">Progresso agrupado pelas áreas do workspace</span>
+        </div>
+      </div>
       <span class="badge">Áreas</span>
     </div>
 
     <div class="teams-list">
       {% if metrics and metrics.areas %}
         {% for tm in metrics.areas %}
-        <div class="team-card">
+        <div class="team-card" style="--team-accent: {{ tm.color }};">
           <div class="team-header">
             <span class="team-bullet" style="background: {{ tm.color }};"></span>
             <strong class="team-name" title="{{ tm.name }}">{{ tm.name | replace('\\n', '') | replace('\\r', '') }}</strong>
