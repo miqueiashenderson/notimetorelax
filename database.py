@@ -512,6 +512,17 @@ def _migrate(engine):
                 "CREATE INDEX IF NOT EXISTS ix_tasks_parent ON tasks (parent_task_id)"
             ))
 
+    if "space_members" in tables:
+        sm_cols = {c["name"] for c in insp.get_columns("space_members")}
+        with engine.begin() as conn:
+            if "role" not in sm_cols:
+                conn.execute(text(
+                    "ALTER TABLE space_members ADD COLUMN role TEXT DEFAULT 'member'"
+                ))
+                conn.execute(text(
+                    "UPDATE space_members SET role = CASE WHEN is_lead = 1 THEN 'manager' ELSE 'member' END"
+                ))
+
 
 def create_workspace(
     name: str, password: str | None = None, owner_id: int | None = None,

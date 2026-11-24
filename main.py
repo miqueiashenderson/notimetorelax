@@ -1755,10 +1755,22 @@ def _projetos_admin_ok(ws, user_id) -> bool:
 
 
 def _can_manage_space(ws, user_id, space_id: int) -> bool:
-    """Verifica se o usuário é Admin Global ou Gerente deste Setor específico."""
+    """Verifica se o usuário é Admin Global ou Gerente desta Área."""
     if _projetos_admin_ok(ws, user_id):
         return True
     return bool(user_id and projects_db.is_space_lead(space_id, user_id, ws.id))
+
+
+def _can_manage_project(ws, user_id, project_id: int) -> bool:
+    """Admin global ou gerente da área do projeto."""
+    if _projetos_admin_ok(ws, user_id):
+        return True
+    if not user_id or not isinstance(project_id, int):
+        return False
+    projeto = projects_db.get_project(project_id, ws.id)
+    if not projeto or not projeto.get("space_id"):
+        return False
+    return bool(projects_db.is_space_lead(projeto["space_id"], user_id, ws.id))
 
 
 def _projetos_filtros(request: Request) -> dict:
@@ -1819,7 +1831,7 @@ async def projetos_page(request: Request, slug: str):
     return response
 
 
-# ─── Espaços (Setores) API ───────────────────────────────────────────────────
+# ─── Áreas (Spaces) API ──────────────────────────────────────────────────────
 
 
 @app.get("/api/workspace/{slug}/spaces")
@@ -1838,7 +1850,7 @@ async def api_create_space(request: Request, slug: str):
         return err
     user_id = _current_user_id(request)
     if not _projetos_admin_ok(ws, user_id):
-        return JSONResponse({"erro": "Apenas o criador e co-donos podem criar setores."}, status_code=403)
+        return JSONResponse({"erro": "Apenas o criador e co-donos podem criar áreas."}, status_code=403)
     body = await request.json()
     espaco = projects_db.create_space(
         ws.id,
@@ -1846,10 +1858,11 @@ async def api_create_space(request: Request, slug: str):
         description=body.get("description", ""),
         color=body.get("color"),
         icon=body.get("icon", "📂"),
+        members=body.get("members"),
         actor_user_id=user_id,
     )
     if not espaco:
-        return JSONResponse({"erro": "Nome do setor é obrigatório."}, status_code=400)
+        return JSONResponse({"erro": "Nome da área é obrigatório."}, status_code=400)
     return JSONResponse(espaco)
 
 
@@ -1860,7 +1873,7 @@ async def api_get_space(request: Request, slug: str, space_id: int):
         return err
     espaco = projects_db.get_space(space_id, ws.id)
     if not espaco:
-        return JSONResponse({"erro": "Setor não encontrado."}, status_code=404)
+        return JSONResponse({"erro": "Área não encontrada."}, status_code=404)
     return JSONResponse(espaco)
 
 
@@ -1871,7 +1884,7 @@ async def api_update_space(request: Request, slug: str, space_id: int):
         return err
     user_id = _current_user_id(request)
     if not _can_manage_space(ws, user_id, space_id):
-        return JSONResponse({"erro": "Apenas administradores ou o gerente deste setor podem editá-lo."}, status_code=403)
+        return JSONResponse({"erro": "Apenas administradores ou o gerente desta área podem editá-la."}, status_code=403)
     body = await request.json()
     if "team_id" in body:
         t_id = body.get("team_id")
@@ -1883,7 +1896,7 @@ async def api_update_space(request: Request, slug: str, space_id: int):
                 return JSONResponse({"erro": "Equipe não encontrada."}, status_code=400)
     espaco = projects_db.update_space(space_id, ws.id, body, actor_user_id=user_id)
     if not espaco:
-        return JSONResponse({"erro": "Setor não encontrado."}, status_code=404)
+        return JSONResponse({"erro": "Área não encontrada."}, status_code=404)
     return JSONResponse(espaco)
 
 
@@ -1894,9 +1907,9 @@ async def api_delete_space(request: Request, slug: str, space_id: int):
         return err
     user_id = _current_user_id(request)
     if not _projetos_admin_ok(ws, user_id):
-        return JSONResponse({"erro": "Apenas o criador e co-donos podem apagar setores."}, status_code=403)
+        return JSONResponse({"erro": "Apenas o criador e co-donos podem apagar áreas."}, status_code=403)
     if not projects_db.delete_space(space_id, ws.id, actor_user_id=user_id):
-        return JSONResponse({"erro": "Setor não encontrado."}, status_code=404)
+        return JSONResponse({"erro": "Área não encontrada."}, status_code=404)
     return JSONResponse({"ok": True})
 
 
@@ -1915,13 +1928,15 @@ async def api_add_space_member(request: Request, slug: str, space_id: int):
         return err
     user_id = _current_user_id(request)
     if not _can_manage_space(ws, user_id, space_id):
-        return JSONResponse({"erro": "Apenas administradores ou o gerente deste setor podem gerenciar sua equipe."}, status_code=403)
+        return JSONResponse({"erro": "Apenas administradores ou gerentes da área podem gerenciar as pessoas."}, status_code=403)
     body = await request.json()
     member_id = _coerce_int(body.get("member_id"))
     if not member_id:
         return JSONResponse({"erro": "ID do membro é obrigatório."}, status_code=400)
-    is_lead = bool(body.get("is_lead", False))
-    res, erro = projects_db.add_space_member(space_id, ws.id, member_id, is_lead=is_lead, actor_user_id=user_id)
+    role = body.get("role")
+    if role not in ("manager", "member"):
+        role = "manager" if bool(body.get("is_lead", False)) else "member"
+    res, erro = projects_db.add_space_member(space_id, ws.id, member_id, role=role, actor_user_id=user_id)
     if erro:
         return JSONResponse({"erro": erro}, status_code=400)
     return JSONResponse(res)
@@ -1934,9 +1949,9 @@ async def api_remove_space_member(request: Request, slug: str, space_id: int, me
         return err
     user_id = _current_user_id(request)
     if not _can_manage_space(ws, user_id, space_id):
-        return JSONResponse({"erro": "Apenas administradores ou o gerente deste setor podem gerenciar sua equipe."}, status_code=403)
+        return JSONResponse({"erro": "Apenas administradores ou o gerente desta área podem gerenciar as pessoas."}, status_code=403)
     if not projects_db.remove_space_member(space_id, ws.id, member_id, actor_user_id=user_id):
-        return JSONResponse({"erro": "Membro não encontrado neste setor."}, status_code=404)
+        return JSONResponse({"erro": "Membro não encontrado nesta área."}, status_code=404)
     return JSONResponse({"ok": True})
 
 
@@ -1947,7 +1962,7 @@ async def api_get_space_board(request: Request, slug: str, space_id: int):
         return err
     board = projects_db.get_space_board(space_id, ws.id, filtros=_projetos_filtros(request))
     if not board:
-        return JSONResponse({"erro": "Setor não encontrado."}, status_code=404)
+        return JSONResponse({"erro": "Área não encontrada."}, status_code=404)
     return JSONResponse(board)
 
 
@@ -1980,10 +1995,11 @@ async def api_create_project(request: Request, slug: str):
     if err:
         return err
     user_id = _current_user_id(request)
-    if not _projetos_admin_ok(ws, user_id):
-        return JSONResponse({"erro": "Apenas administradores podem criar projetos."}, status_code=403)
     body = await request.json()
     space_id = _coerce_int(body.get("space_id"))
+    if not _projetos_admin_ok(ws, user_id):
+        if not (space_id and _can_manage_space(ws, user_id, space_id)):
+            return JSONResponse({"erro": "Apenas administradores ou gerentes da área podem criar projetos."}, status_code=403)
     projeto = projects_db.create_project(
         ws.id,
         body.get("name", ""),
@@ -2011,14 +2027,40 @@ async def api_get_project(request: Request, slug: str, project_id: int):
     return JSONResponse(projeto)
 
 
+@app.get("/api/workspace/{slug}/projects/{project_id}/members")
+async def api_list_project_members(request: Request, slug: str, project_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    projects_db.ensure_project_members_from_space(project_id, ws.id)
+    return JSONResponse(projects_db.list_project_members(project_id, ws.id))
+
+
+@app.patch("/api/workspace/{slug}/projects/{project_id}/members/{member_id}")
+async def api_update_project_member(request: Request, slug: str, project_id: int, member_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    if not _can_manage_project(ws, user_id, project_id):
+        return JSONResponse({"erro": "Apenas administradores ou gerentes da área podem gerenciar pessoas do projeto."}, status_code=403)
+    body = await request.json()
+    is_relevant = bool(body.get("is_relevant", True))
+    res, erro = projects_db.set_project_member_relevance(project_id, ws.id, member_id, is_relevant, actor_user_id=user_id)
+    if erro:
+        status = 404 if "não encontrad" in erro.lower() else 400
+        return JSONResponse({"erro": erro}, status_code=status)
+    return JSONResponse(res)
+
+
 @app.patch("/api/workspace/{slug}/projects/{project_id}")
 async def api_update_project(request: Request, slug: str, project_id: int):
     ws, err = _load_authed_ws(request, slug)
     if err:
         return err
     user_id = _current_user_id(request)
-    if not _projetos_admin_ok(ws, user_id):
-        return JSONResponse({"erro": "Apenas administradores podem editar projetos."}, status_code=403)
+    if not _can_manage_project(ws, user_id, project_id):
+        return JSONResponse({"erro": "Apenas administradores ou gerentes da área podem editar projetos."}, status_code=403)
     body = await request.json()
     projeto = projects_db.update_project(project_id, ws.id, body, actor_user_id=user_id)
     if not projeto:
@@ -2032,8 +2074,8 @@ async def api_delete_project(request: Request, slug: str, project_id: int):
     if err:
         return err
     user_id = _current_user_id(request)
-    if not _projetos_admin_ok(ws, user_id):
-        return JSONResponse({"erro": "Apenas administradores podem apagar projetos."}, status_code=403)
+    if not _can_manage_project(ws, user_id, project_id):
+        return JSONResponse({"erro": "Apenas administradores ou gerentes da área podem apagar projetos."}, status_code=403)
     if not projects_db.delete_project(project_id, ws.id, actor_user_id=user_id):
         return JSONResponse({"erro": "Projeto não encontrado."}, status_code=404)
     return JSONResponse({"ok": True})
@@ -2100,8 +2142,8 @@ async def api_create_column(request: Request, slug: str, project_id: int):
     if err:
         return err
     user_id = _current_user_id(request)
-    if not _projetos_admin_ok(ws, user_id):
-        return JSONResponse({"erro": "Apenas administradores podem criar colunas."}, status_code=403)
+    if not _can_manage_project(ws, user_id, project_id):
+        return JSONResponse({"erro": "Apenas administradores ou gerentes da área podem criar colunas."}, status_code=403)
     body = await request.json()
     coluna = projects_db.create_column(
         project_id, ws.id, body.get("name", ""),
@@ -2119,8 +2161,8 @@ async def api_update_column(request: Request, slug: str, project_id: int, column
     if err:
         return err
     user_id = _current_user_id(request)
-    if not _projetos_admin_ok(ws, user_id):
-        return JSONResponse({"erro": "Apenas administradores podem editar colunas."}, status_code=403)
+    if not _can_manage_project(ws, user_id, project_id):
+        return JSONResponse({"erro": "Apenas administradores ou gerentes da área podem editar colunas."}, status_code=403)
     body = await request.json()
     coluna = projects_db.update_column(column_id, project_id, ws.id, body, actor_user_id=user_id)
     if not coluna:
@@ -2134,8 +2176,8 @@ async def api_delete_column(request: Request, slug: str, project_id: int, column
     if err:
         return err
     user_id = _current_user_id(request)
-    if not _projetos_admin_ok(ws, user_id):
-        return JSONResponse({"erro": "Apenas administradores podem apagar colunas."}, status_code=403)
+    if not _can_manage_project(ws, user_id, project_id):
+        return JSONResponse({"erro": "Apenas administradores ou gerentes da área podem apagar colunas."}, status_code=403)
     if not projects_db.delete_column(column_id, project_id, ws.id, actor_user_id=user_id):
         return JSONResponse({"erro": "Coluna não encontrada."}, status_code=404)
     return JSONResponse({"ok": True})
@@ -2214,8 +2256,8 @@ async def api_create_sprint(request: Request, slug: str, project_id: int):
     if err:
         return err
     user_id = _current_user_id(request)
-    if not _projetos_admin_ok(ws, user_id):
-        return JSONResponse({"erro": "Apenas administradores podem criar sprints."}, status_code=403)
+    if not _can_manage_project(ws, user_id, project_id):
+        return JSONResponse({"erro": "Apenas administradores ou gerentes da área podem criar sprints."}, status_code=403)
     body = await request.json()
     sprint = projects_db.create_sprint(
         project_id, ws.id, body.get("name", ""), body.get("goal", ""),
@@ -2233,8 +2275,8 @@ async def api_update_sprint(request: Request, slug: str, project_id: int, sprint
     if err:
         return err
     user_id = _current_user_id(request)
-    if not _projetos_admin_ok(ws, user_id):
-        return JSONResponse({"erro": "Apenas administradores podem editar sprints."}, status_code=403)
+    if not _can_manage_project(ws, user_id, project_id):
+        return JSONResponse({"erro": "Apenas administradores ou gerentes da área podem editar sprints."}, status_code=403)
     body = await request.json()
     sprint = projects_db.update_sprint(sprint_id, project_id, ws.id, body, actor_user_id=user_id)
     if not sprint:
@@ -2248,8 +2290,8 @@ async def api_start_sprint(request: Request, slug: str, project_id: int, sprint_
     if err:
         return err
     user_id = _current_user_id(request)
-    if not _projetos_admin_ok(ws, user_id):
-        return JSONResponse({"erro": "Apenas administradores podem iniciar sprints."}, status_code=403)
+    if not _can_manage_project(ws, user_id, project_id):
+        return JSONResponse({"erro": "Apenas administradores ou gerentes da área podem iniciar sprints."}, status_code=403)
     sprint = projects_db.start_sprint(sprint_id, project_id, ws.id, actor_user_id=user_id)
     if not sprint:
         return JSONResponse({"erro": "Sprint não encontrada ou já encerrada."}, status_code=404)
@@ -2262,8 +2304,8 @@ async def api_close_sprint(request: Request, slug: str, project_id: int, sprint_
     if err:
         return err
     user_id = _current_user_id(request)
-    if not _projetos_admin_ok(ws, user_id):
-        return JSONResponse({"erro": "Apenas administradores podem encerrar sprints."}, status_code=403)
+    if not _can_manage_project(ws, user_id, project_id):
+        return JSONResponse({"erro": "Apenas administradores ou gerentes da área podem encerrar sprints."}, status_code=403)
     try:
         body = await request.json()
     except Exception:
@@ -2329,6 +2371,11 @@ async def api_delete_task(request: Request, slug: str, task_id: int):
     if err:
         return err
     user_id = _current_user_id(request)
+    tarefa = projects_db.get_task(task_id, ws.id)
+    if not tarefa:
+        return JSONResponse({"erro": "Tarefa não encontrada."}, status_code=404)
+    if not _can_manage_project(ws, user_id, tarefa.get("project_id")):
+        return JSONResponse({"erro": "Apenas administradores ou gerentes da área podem apagar tarefas."}, status_code=403)
     if not projects_db.delete_task(task_id, ws.id, actor_user_id=user_id):
         return JSONResponse({"erro": "Tarefa não encontrada."}, status_code=404)
     return JSONResponse({"ok": True})
@@ -2658,8 +2705,8 @@ async def api_create_automation(request: Request, slug: str, project_id: int):
     if err:
         return err
     user_id = _current_user_id(request)
-    if not _projetos_admin_ok(ws, user_id):
-        return JSONResponse({"erro": "Apenas administradores podem criar automações."}, status_code=403)
+    if not _can_manage_project(ws, user_id, project_id):
+        return JSONResponse({"erro": "Apenas administradores ou gerentes da área podem criar automações."}, status_code=403)
     body = await request.json()
     erro_validacao = projects_db.validate_automation_payload(ws.id, body)
     if erro_validacao:
@@ -2676,8 +2723,8 @@ async def api_update_automation(request: Request, slug: str, project_id: int, ru
     if err:
         return err
     user_id = _current_user_id(request)
-    if not _projetos_admin_ok(ws, user_id):
-        return JSONResponse({"erro": "Apenas administradores podem editar automações."}, status_code=403)
+    if not _can_manage_project(ws, user_id, project_id):
+        return JSONResponse({"erro": "Apenas administradores ou gerentes da área podem editar automações."}, status_code=403)
     body = await request.json()
     erro_validacao = projects_db.validate_automation_payload(ws.id, body, partial=True)
     if erro_validacao:
@@ -2694,8 +2741,8 @@ async def api_delete_automation(request: Request, slug: str, project_id: int, ru
     if err:
         return err
     user_id = _current_user_id(request)
-    if not _projetos_admin_ok(ws, user_id):
-        return JSONResponse({"erro": "Apenas administradores podem apagar automações."}, status_code=403)
+    if not _can_manage_project(ws, user_id, project_id):
+        return JSONResponse({"erro": "Apenas administradores ou gerentes da área podem apagar automações."}, status_code=403)
     if not projects_db.delete_automation_rule(rule_id, project_id, ws.id):
         return JSONResponse({"erro": "Automação não encontrada."}, status_code=404)
     return JSONResponse({"ok": True})

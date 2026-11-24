@@ -282,25 +282,56 @@ function renderTeams(){
       const avail = MEMBERS.filter(m => !t.members.some(tm => tm.member_id === m.id));
       const addRow = document.createElement('div');
       addRow.className = 'team-add';
+      addRow.style.alignItems = 'flex-start';
       const sel = document.createElement('select');
       sel.className = 'input';
-      const opt0 = document.createElement('option');
-      opt0.value = '';
-      opt0.textContent = avail.length ? 'Adicionar integrante…' : 'Todos já estão na equipe';
-      sel.appendChild(opt0);
+      sel.multiple = true;
+      sel.size = Math.min(4, Math.max(3, avail.length || 3));
+      sel.style.minHeight = '84px';
       avail.forEach(m => {
         const o = document.createElement('option');
         o.value = String(m.id);
         o.textContent = m.name;
         sel.appendChild(o);
       });
+      if(!avail.length){
+        const opt0 = document.createElement('option');
+        opt0.value = '';
+        opt0.textContent = 'Todos já estão na equipe';
+        opt0.disabled = true;
+        sel.appendChild(opt0);
+      }
       sel.disabled = !avail.length;
+      const btnWrap = document.createElement('div');
+      btnWrap.style.display = 'flex';
+      btnWrap.style.flexDirection = 'column';
+      btnWrap.style.gap = '6px';
       const btn = document.createElement('button');
       btn.className = 'btn';
-      btn.textContent = 'Adicionar';
+      btn.textContent = 'Adicionar selecionados';
       btn.disabled = !avail.length;
-      btn.onclick = () => { if(sel.value) addMemberToTeam(t.id, Number(sel.value)); };
-      addRow.append(sel, btn);
+      btn.onclick = async () => {
+        const ids = Array.from(sel.selectedOptions || []).map(o => Number(o.value)).filter(Number.isFinite);
+        if(!ids.length) return;
+        btn.disabled = true;
+        let ok = 0;
+        for(const memberId of ids){
+          const added = await addMemberToTeam(t.id, memberId, {silent:true});
+          if(added) ok += 1;
+        }
+        btn.disabled = false;
+        renderTeams();
+        renderFilters();
+        renderGrid();
+        updateMyTeamsButton();
+        if(ok) uiToast(ok === 1 ? 'Integrante adicionado.' : ok + ' integrantes adicionados.');
+      };
+      const hint = document.createElement('span');
+      hint.style.fontSize = '11px';
+      hint.style.color = 'var(--dim)';
+      hint.textContent = 'Ctrl/Cmd para selecionar vários';
+      btnWrap.append(btn, hint);
+      addRow.append(sel, btnWrap);
       card.appendChild(addRow);
     }
 
@@ -1125,16 +1156,22 @@ async function removeTeam(team){
   uiToast(`Equipe "${team.name}" apagada.`);
 }
 
-async function addMemberToTeam(teamId, memberId){
+async function addMemberToTeam(teamId, memberId, opts = {}){
   const res = await api(`/api/workspace/${WORKSPACE.slug}/teams/${teamId}/members`, {
     method:'POST', headers:JSONHDR, body:JSON.stringify({member_id:memberId})
   });
-  if(!res.ok || (res.data && res.data.erro)){ uiToast((res.data&&res.data.erro)||'Erro ao adicionar.', 'erro'); return; }
+  if(!res.ok || (res.data && res.data.erro)){
+    if(!opts.silent) uiToast((res.data&&res.data.erro)||'Erro ao adicionar.', 'erro');
+    return false;
+  }
   upsertTeam(res.data);
-  renderTeams();
-  renderFilters();
-  renderGrid();
-  updateMyTeamsButton();
+  if(!opts.silent){
+    renderTeams();
+    renderFilters();
+    renderGrid();
+    updateMyTeamsButton();
+  }
+  return true;
 }
 
 async function removeMemberFromTeam(teamId, memberId, name){

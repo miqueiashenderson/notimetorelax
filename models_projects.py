@@ -81,17 +81,52 @@ class SpaceMember(Base):
         ForeignKey("members.id", ondelete="CASCADE"), nullable=False
     )
     is_lead: Mapped[bool] = mapped_column(default=False)
+    role: Mapped[str] = mapped_column(default="member")
     created_at: Mapped[str] = mapped_column(default=_agora)
 
     def to_dict(self):
+        role = self.role or ("manager" if self.is_lead else "member")
         return {
             "id": self.id,
             "space_id": self.space_id,
             "member_id": self.member_id,
-            "is_lead": bool(self.is_lead),
+            "is_lead": bool(self.is_lead) or role == "manager",
+            "role": role,
             "created_at": self.created_at,
         }
 
+
+
+class ProjectMember(Base):
+    """Pessoas vinculadas a um projeto (herdadas da área, ajustáveis por projeto)."""
+    __tablename__ = "project_members"
+    __table_args__ = (
+        UniqueConstraint("project_id", "member_id", name="uq_project_member"),
+        Index("ix_project_members_project", "project_id"),
+        Index("ix_project_members_member", "member_id"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    project_id: Mapped[int] = mapped_column(
+        ForeignKey("projects.id", ondelete="CASCADE"), nullable=False
+    )
+    member_id: Mapped[int] = mapped_column(
+        ForeignKey("members.id", ondelete="CASCADE"), nullable=False
+    )
+    role: Mapped[str] = mapped_column(default="member")
+    is_relevant: Mapped[bool] = mapped_column(default=True)
+    created_at: Mapped[str] = mapped_column(default=_agora)
+
+    def to_dict(self):
+        role = self.role if self.role in ("manager", "member") else "member"
+        return {
+            "id": self.id,
+            "project_id": self.project_id,
+            "member_id": self.member_id,
+            "role": role,
+            "is_relevant": bool(self.is_relevant),
+            "created_at": self.created_at,
+        }
 
 
 class Project(Base):

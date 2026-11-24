@@ -13,9 +13,9 @@ const PRIORITY_META = {
 };
 const SPRINT_LABEL = { planned: 'Planejada', active: 'Ativa', closed: 'Encerrada' };
 const ACTION_LABEL = {
-  'space.created': 'criou o setor',
-  'space.updated': 'atualizou o setor',
-  'space.deleted': 'removeu o setor',
+  'space.created': 'criou a área',
+  'space.updated': 'atualizou a área',
+  'space.deleted': 'removeu a área',
   'project.created': 'criou o projeto',
   'project.updated': 'atualizou o projeto',
   'task.created': 'criou a tarefa',
@@ -45,6 +45,7 @@ let USER = DADOS.user;
 
 let currentProjectId = PROJECTS.length ? PROJECTS[0].id : null;
 let EDITING_SPACE_ID = null;
+let SPACE_MODAL_MEMBERS = [];
 let EDITING_PROJECT_ID = null;
 
 let VIEW = 'board';
@@ -141,7 +142,7 @@ function memberById(id) { return MEMBERS.find(m => m.id === id) || null; }
 function teamById(id) { return TEAMS.find(t => t.id === id) || null; }
 function sprintById(id) { return SPRINTS.find(s => s.id === id) || null; }
 
-// ─── Sidebar: Setores & Projetos (Estilo ClickUp) ───────────────────────────
+// ─── Sidebar: Áreas & Projetos ──────────────────────────────────────────────
 
 function agruparProjetosPorEspaco() {
   const grupos = { semEspaco: [] };
@@ -167,8 +168,8 @@ function renderAcoesEspaco(spaceId) {
   let acoes = '';
   if (IS_ADMIN) {
     acoes = '<span class="space-actions">' +
-      '<button type="button" class="sidebar-add-btn" data-add-proj-space="' + spaceId + '" title="Novo projeto neste setor" aria-label="Novo projeto neste setor">' + svgIcon('plus', 14) + '</button>' +
-      '<button type="button" class="sidebar-add-btn" data-edit-space="' + spaceId + '" title="Editar setor" aria-label="Editar setor">' + svgIcon('settings', 14) + '</button>' +
+      '<button type="button" class="sidebar-add-btn" data-add-proj-space="' + spaceId + '" title="Novo projeto nesta área" aria-label="Novo projeto nesta área">' + svgIcon('plus', 14) + '</button>' +
+      '<button type="button" class="sidebar-add-btn" data-edit-space="' + spaceId + '" title="Editar área" aria-label="Editar área">' + svgIcon('settings', 14) + '</button>' +
     '</span>';
   }
   return acoes;
@@ -202,7 +203,7 @@ function renderEspacoSidebar(espaco, projetos) {
   const cor = espaco.color || 'var(--dim)';
   const ativo = projetos.some(p => p.id === currentProjectId) ? ' active' : '';
   const seta = '<span class="space-caret">' + svgIcon(recolhido ? 'chevronRight' : 'chevronDown', 14) + '</span>';
-  let lista = renderVazioEspaco(espaco.id, 'Nenhum projeto neste setor.');
+  let lista = renderVazioEspaco(espaco.id, 'Nenhum projeto nesta área.');
   if (recolhido) {
     lista = '';
   } else if (projetos.length) {
@@ -241,13 +242,13 @@ function renderGeralSidebar(projetos) {
 }
 
 function renderSidebarVazia() {
-  let acao = '<span class="sidebar-empty-hint">Peça a um administrador para criar o primeiro setor.</span>';
+  let acao = '<span class="sidebar-empty-hint">Peça a um administrador para criar a primeira área.</span>';
   if (IS_ADMIN) {
-    acao = '<button type="button" class="btn btn-sm" data-empty-create-space>' + svgIcon('plus', 12) + ' Criar setor</button>';
+    acao = '<button type="button" class="btn btn-sm" data-empty-create-space>' + svgIcon('plus', 12) + ' Criar área</button>';
   }
   return '<div class="sidebar-empty">' +
     svgIcon('folder', 22) +
-    '<p>Nenhum setor ou projeto ainda.</p>' +
+    '<p>Nenhuma área ou projeto ainda.</p>' +
     acao +
   '</div>';
 }
@@ -257,7 +258,7 @@ function renderSpacesSidebar() {
   const selSpace = $('projectSpaceSelect');
   if (container) {
     if (selSpace) {
-      selSpace.innerHTML = '<option value="">Sem setor (Geral)</option>' +
+      selSpace.innerHTML = '<option value="">Sem área (Geral)</option>' +
         SPACES.map(s => '<option value="' + s.id + '">' + esc(s.name) + '</option>').join('');
     }
 
@@ -310,35 +311,82 @@ function renderProjectHeader() {
   }
 }
 
-// ─── Modal de Espaço / Setor ───────────────────────────────────────────────
+// ─── Modal de Área ─────────────────────────────────────────────────────────
+
+function renderSpaceModalMembers() {
+  const list = $('spaceMemberPendingList');
+  const select = $('spaceMemberSelect');
+  const addBtn = $('spaceMemberAdd');
+  if (!list || !select || !addBtn) return;
+  const ids = new Set(SPACE_MODAL_MEMBERS.map(m => m.member_id));
+  const disponiveis = MEMBERS.filter(m => !ids.has(m.id));
+  if (SPACE_MODAL_MEMBERS.length) {
+    list.innerHTML = SPACE_MODAL_MEMBERS.map(m => {
+      const nome = m.name || (MEMBERS.find(x => x.id === m.member_id) || {}).name || 'Membro';
+      const role = m.role === 'manager' ? 'manager' : 'member';
+      return '<div class="space-member-row">' +
+        '<span style="font-size:13px;">' + esc(nome) + '</span>' +
+        '<span style="flex:1"></span>' +
+        '<select class="input" data-space-modal-role="' + m.member_id + '" style="width:auto;min-width:120px;padding:4px 8px;font-size:12px;">' +
+          '<option value="member"' + (role === 'member' ? ' selected' : '') + '>Membro</option>' +
+          '<option value="manager"' + (role === 'manager' ? ' selected' : '') + '>Gerente</option>' +
+        '</select>' +
+        '<button type="button" class="btn btn-sm btn-danger" data-space-modal-remove="' + m.member_id + '">Remover</button>' +
+      '</div>';
+    }).join('');
+  } else {
+    list.innerHTML = '<div class="empty" style="padding:12px;">Nenhuma pessoa adicionada.</div>';
+  }
+  if (disponiveis.length) {
+    select.innerHTML = disponiveis.map(m => '<option value="' + m.id + '">' + esc(m.name) + '</option>').join('');
+    select.disabled = false;
+    addBtn.disabled = false;
+  } else {
+    select.innerHTML = '<option value="">Todas as pessoas já foram adicionadas</option>';
+    select.disabled = true;
+    addBtn.disabled = true;
+  }
+}
+
+async function carregarMembrosEspacoModal(spaceId) {
+  if (!spaceId) { SPACE_MODAL_MEMBERS = []; renderSpaceModalMembers(); return; }
+  const r = await api(base() + '/spaces/' + spaceId + '/members');
+  SPACE_MODAL_MEMBERS = r.ok && Array.isArray(r.data) ? r.data.map(m => ({
+    member_id: m.member_id, name: m.name, role: m.role === 'manager' ? 'manager' : 'member'
+  })) : [];
+  renderSpaceModalMembers();
+}
 
 function openCreateSpaceModal() {
   EDITING_SPACE_ID = null;
-  $('spaceModalTitle').textContent = 'Novo Setor / Espaço';
+  SPACE_MODAL_MEMBERS = [];
+  $('spaceModalTitle').textContent = 'Nova Área';
   $('spaceName').value = '';
   $('spaceDescription').value = '';
   $('spaceColor').value = '#3ddbd9';
   $('spaceDelete').hidden = true;
   $('spaceOverlay').hidden = false;
+  renderSpaceModalMembers();
   $('spaceName').focus();
 }
 
-function openEditSpaceModal(spaceId) {
+async function openEditSpaceModal(spaceId) {
   const s = spaceById(spaceId);
   if (!s) return;
   EDITING_SPACE_ID = spaceId;
-  $('spaceModalTitle').textContent = 'Editar Setor';
+  $('spaceModalTitle').textContent = 'Editar Área';
   $('spaceName').value = s.name || '';
   $('spaceDescription').value = s.description || '';
   $('spaceColor').value = s.color || '#3ddbd9';
   $('spaceDelete').hidden = false;
   $('spaceOverlay').hidden = false;
+  await carregarMembrosEspacoModal(spaceId);
   $('spaceName').focus();
 }
 
 async function salvarEspaco() {
   const nome = $('spaceName').value.trim();
-  if (!nome) { toast('O nome do setor é obrigatório.', true); return; }
+  if (!nome) { toast('O nome da área é obrigatório.', true); return; }
   const payload = {
     name: nome,
     description: $('spaceDescription').value.trim(),
@@ -350,17 +398,35 @@ async function salvarEspaco() {
     const r = await api(base() + '/spaces/' + EDITING_SPACE_ID, {
       method: 'PATCH', headers: JSONHDR, body: JSON.stringify(payload),
     });
-    if (!r.ok) { toast((r.data && r.data.erro) || 'Falha ao atualizar setor.', true); return; }
+    if (!r.ok) { toast((r.data && r.data.erro) || 'Falha ao atualizar área.', true); return; }
+    // sincroniza membros (add/update/remove) via API
+    const atuais = await api(base() + '/spaces/' + EDITING_SPACE_ID + '/members');
+    const atuaisArr = atuais.ok && Array.isArray(atuais.data) ? atuais.data : [];
+    const atuaisIds = new Set(atuaisArr.map(m => m.member_id));
+    const desejadosIds = new Set(SPACE_MODAL_MEMBERS.map(m => m.member_id));
+    for (const m of SPACE_MODAL_MEMBERS) {
+      await api(base() + '/spaces/' + EDITING_SPACE_ID + '/members', {
+        method: 'POST', headers: JSONHDR,
+        body: JSON.stringify({ member_id: m.member_id, role: m.role === 'manager' ? 'manager' : 'member' }),
+      });
+    }
+    for (const m of atuaisArr) {
+      if (!desejadosIds.has(m.member_id)) {
+        await api(base() + '/spaces/' + EDITING_SPACE_ID + '/members/' + m.member_id, { method: 'DELETE' });
+      }
+    }
+    const atualizado = await api(base() + '/spaces/' + EDITING_SPACE_ID);
     const idx = SPACES.findIndex(s => s.id === EDITING_SPACE_ID);
-    if (idx >= 0) SPACES[idx] = r.data;
-    toast('Setor atualizado.');
+    if (idx >= 0) SPACES[idx] = atualizado.ok ? atualizado.data : r.data;
+    toast('Área atualizada.');
   } else {
+    payload.members = SPACE_MODAL_MEMBERS.map(m => ({ member_id: m.member_id, role: m.role === 'manager' ? 'manager' : 'member' }));
     const r = await api(base() + '/spaces', {
       method: 'POST', headers: JSONHDR, body: JSON.stringify(payload),
     });
-    if (!r.ok) { toast((r.data && r.data.erro) || 'Falha ao criar setor.', true); return; }
+    if (!r.ok) { toast((r.data && r.data.erro) || 'Falha ao criar área.', true); return; }
     SPACES.push(r.data);
-    toast('Setor criado.');
+    toast('Área criada.');
   }
 
   $('spaceOverlay').hidden = true;
@@ -371,18 +437,18 @@ async function salvarEspaco() {
 function apagarEspaco() {
   if (EDITING_SPACE_ID) {
     const id = EDITING_SPACE_ID;
-    confirmarAcao('Apagar este setor? Os projetos vinculados a ele serão movidos para Geral.', async () => {
+    confirmarAcao('Apagar esta área? Os projetos vinculados a ela serão movidos para Geral.', async () => {
       const r = await api(base() + '/spaces/' + id, { method: 'DELETE' });
       if (!r.ok) {
-        toast((r.data && r.data.erro) || 'Falha ao apagar setor.', true);
+        toast((r.data && r.data.erro) || 'Falha ao apagar área.', true);
       } else {
         SPACES = SPACES.filter(s => s.id !== id);
         PROJECTS.forEach(p => { if (p.space_id === id) p.space_id = null; });
         $('spaceOverlay').hidden = true;
-        toast('Setor apagado.');
+        toast('Área apagada.');
         renderSpacesSidebar();
         renderProjectHeader();
-        carregarEquipeSetor();
+        carregarPessoasProjeto();
       }
     });
   }
@@ -837,7 +903,7 @@ async function carregarProjeto() {
       renderSprintsFiltro();
       atualizarFiltrosUI();
       renderVisaoAtual();
-      carregarEquipeSetor();
+      carregarPessoasProjeto();
       ULTIMO_PROJETO_CARREGADO = currentProjectId;
     }
   }
@@ -889,20 +955,20 @@ function switchView(view) {
 function renderBoardVazio() {
   const boardEl = $('board');
   const empty = $('boardEmpty');
-  const semSetores = SPACES.length === 0;
+  const semAreas = SPACES.length === 0;
   if (boardEl) boardEl.innerHTML = '';
   if (empty) {
     let titulo = 'Nenhum projeto por aqui';
     let descricao = 'Crie um projeto para organizar tarefas, sprints e prazos.';
     let acao = '';
-    if (semSetores) {
-      titulo = 'Comece criando um setor';
-      descricao = 'Crie um setor para organizar seus projetos.';
+    if (semAreas) {
+      titulo = 'Comece criando uma área';
+      descricao = 'Crie uma área para organizar seus projetos e pessoas.';
       if (IS_ADMIN) {
         acao = '<button type="button" class="btn btn-primary btn-sm" data-create-first-space>' +
-          svgIcon('plus', 12) + ' Novo setor</button>';
+          svgIcon('plus', 12) + ' Nova área</button>';
       } else {
-        acao = '<p>Peça a um administrador para criar o primeiro setor.</p>';
+        acao = '<p>Peça a um administrador para criar a primeira área.</p>';
       }
     } else if (IS_ADMIN) {
       acao = '<button type="button" class="btn btn-primary btn-sm" data-create-first-project>' +
@@ -924,7 +990,7 @@ function renderBoardVazio() {
   if (equipe) equipe.hidden = true;
   const resumo = $('boardSummary');
   if (resumo) {
-    resumo.textContent = semSetores ? 'Crie um setor para começar.' : 'Crie um projeto para começar.';
+    resumo.textContent = semAreas ? 'Crie uma área para começar.' : 'Crie um projeto para começar.';
   }
   atualizarIndicadorRolagem();
 }
@@ -1876,15 +1942,21 @@ async function recarregarTarefaAtual() {
   }
 }
 
-// ─── Equipe do Setor ───────────────────────────────────────────────────────
+// ─── Pessoas do Projeto ────────────────────────────────────────────────────
+
+function papelArea(sm) {
+  if (sm && sm.role) return sm.role === 'manager' ? 'manager' : 'member';
+  return sm && sm.is_lead ? 'manager' : 'member';
+}
 
 function renderSpaceMemberChip(sm) {
   const cor = sm.color || '#3ddbd9';
   const inicial = (sm.name || '?').trim().charAt(0).toUpperCase();
-  const lead = sm.is_lead ? '<span class="lead-badge">Líder</span>' : '';
+  const role = papelArea(sm);
+  const badge = role === 'manager' ? '<span class="lead-badge">Gerente</span>' : '';
   return '<span class="member-avatar-chip" title="' + esc(sm.name) + '">' +
     '<span class="member-avatar-circle" style="background:' + esc(cor) + '">' + esc(inicial) + '</span>' +
-    esc(sm.name) + lead +
+    esc(sm.name) + badge +
   '</span>';
 }
 
@@ -1895,22 +1967,25 @@ function espacoDoProjetoAtual() {
   return espaco;
 }
 
-async function carregarEquipeSetor() {
+async function carregarPessoasProjeto() {
   const barra = $('spaceTeamBar');
   const lista = $('spaceMemberAvatars');
   if (barra && lista) {
-    const espaco = espacoDoProjetoAtual();
-    if (!espaco) {
+    const p = currentProject();
+    if (!p) {
       barra.hidden = true;
       lista.innerHTML = '';
     } else {
-      const r = await api(base() + '/spaces/' + espaco.id + '/members');
-      if (r.ok && Array.isArray(r.data) && r.data.length) {
-        barra.hidden = false;
-        lista.innerHTML = r.data.map(renderSpaceMemberChip).join('');
+      const r = await api(base() + '/projects/' + p.id + '/members');
+      barra.hidden = false;
+      SPACE_MEMBERS = r.ok && Array.isArray(r.data) ? r.data : [];
+      const relevantes = SPACE_MEMBERS.filter(sm => sm.is_relevant !== false);
+      if (relevantes.length) {
+        lista.innerHTML = relevantes.map(renderSpaceMemberChip).join('');
+      } else if (SPACE_MEMBERS.length) {
+        lista.innerHTML = '<span style="font-size:12px;color:var(--dim);">Nenhuma pessoa marcada como relevante neste projeto</span>';
       } else {
-        barra.hidden = true;
-        lista.innerHTML = '';
+        lista.innerHTML = '<span style="font-size:12px;color:var(--dim);">Nenhuma pessoa definida</span>';
       }
     }
   }
@@ -1918,88 +1993,121 @@ async function carregarEquipeSetor() {
 
 function renderSpaceMembersModal() {
   const lista = $('spaceMembersList');
-  const select = $('selectNewSpaceMember');
-  const botao = $('btnAddSpaceMember');
-  const espaco = espacoDoProjetoAtual();
-  if (lista && select && botao) {
-    if (!espaco) {
-      lista.innerHTML = '<div class="empty" style="padding:16px;">Vincule o projeto a um setor para gerenciar pessoas.</div>';
-      select.innerHTML = '<option value="">Sem setor</option>';
-      select.disabled = true;
-      botao.disabled = true;
-    } else {
-      const ids = new Set(SPACE_MEMBERS.map(sm => sm.member_id));
-      const disponiveis = MEMBERS.filter(m => !ids.has(m.id));
-      if (SPACE_MEMBERS.length) {
-        lista.innerHTML = SPACE_MEMBERS.map(sm =>
-          '<div class="space-member-row">' +
-            renderSpaceMemberChip(sm) +
-            '<span style="flex:1"></span>' +
-            '<button type="button" class="btn btn-sm btn-danger" data-remove-space-member="' + sm.member_id + '">Remover</button>' +
-          '</div>'
-        ).join('');
-      } else {
-        lista.innerHTML = '<div class="empty" style="padding:16px;">Nenhuma pessoa no setor ainda.</div>';
-      }
-      if (disponiveis.length) {
-        select.innerHTML = disponiveis.map(m => '<option value="' + m.id + '">' + esc(m.name) + '</option>').join('');
-      } else {
-        select.innerHTML = '<option value="">Todas as pessoas já estão no setor</option>';
-      }
-      select.disabled = disponiveis.length === 0;
-      botao.disabled = disponiveis.length === 0;
-    }
+  if (!lista) return;
+  const p = currentProject();
+  if (!p) {
+    lista.innerHTML = '<div class="empty" style="padding:16px;">Selecione um projeto.</div>';
+    return;
   }
+  if (!SPACE_MEMBERS.length) {
+    lista.innerHTML = '<div class="empty" style="padding:16px;">Nenhuma pessoa herdada da área. Adicione pessoas na área para vê-las aqui.</div>';
+    return;
+  }
+  lista.innerHTML = SPACE_MEMBERS.map(sm => {
+    const role = papelArea(sm);
+    const relevante = sm.is_relevant !== false;
+    const badge = role === 'manager' ? '<span class="lead-badge">Gerente</span>' : '<span class="lead-badge" style="opacity:.7">Membro</span>';
+    return '<div class="space-member-row" style="opacity:' + (relevante ? '1' : '.55') + '">' +
+      '<span class="member-avatar-chip" title="' + esc(sm.name) + '">' +
+        '<span class="member-avatar-circle" style="background:' + esc(sm.color || '#3ddbd9') + '">' + esc((sm.name||'?').trim().charAt(0).toUpperCase()) + '</span>' +
+        esc(sm.name) + badge +
+      '</span>' +
+      '<span style="flex:1"></span>' +
+      '<label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--dim);cursor:pointer;">' +
+        '<input type="checkbox" data-relevant-member="' + sm.member_id + '"' + (relevante ? ' checked' : '') + '> Relevante' +
+      '</label>' +
+    '</div>';
+  }).join('');
 }
 
 async function abrirGerenciarEquipe() {
+  const p = currentProject();
+  if (!p) {
+    toast('Selecione um projeto primeiro.', true);
+    return;
+  }
+  $('spaceMembersTitle').textContent = 'Pessoas do projeto · ' + p.name;
+  $('spaceMembersOverlay').hidden = false;
+  const r = await api(base() + '/projects/' + p.id + '/members');
+  SPACE_MEMBERS = r.ok && Array.isArray(r.data) ? r.data : [];
+  renderSpaceMembersModal();
+  await carregarOpcoesAreaNoModal();
+}
+
+async function carregarOpcoesAreaNoModal() {
+  const select = $('selectNewSpaceMember');
+  const botao = $('btnAddSpaceMember');
   const espaco = espacoDoProjetoAtual();
+  if (!select || !botao) return;
   if (!espaco) {
-    toast('Vincule o projeto a um setor para gerenciar pessoas.', true);
+    select.innerHTML = '<option value="">Projeto sem área</option>';
+    select.disabled = true;
+    botao.disabled = true;
+    return;
+  }
+  const r = await api(base() + '/spaces/' + espaco.id + '/members');
+  const membrosArea = r.ok && Array.isArray(r.data) ? r.data : [];
+  const ids = new Set(membrosArea.map(m => m.member_id));
+  const disponiveis = MEMBERS.filter(m => !ids.has(m.id));
+  if (disponiveis.length) {
+    select.innerHTML = disponiveis.map(m => '<option value="' + m.id + '">' + esc(m.name) + '</option>').join('');
+    select.disabled = false;
+    botao.disabled = false;
   } else {
-    $('spaceMembersTitle').textContent = 'Equipe do setor · ' + espaco.name;
-    $('spaceMembersOverlay').hidden = false;
-    const r = await api(base() + '/spaces/' + espaco.id + '/members');
-    SPACE_MEMBERS = r.ok && Array.isArray(r.data) ? r.data : [];
-    renderSpaceMembersModal();
+    select.innerHTML = '<option value="">Todas as pessoas já estão na área</option>';
+    select.disabled = true;
+    botao.disabled = true;
   }
 }
 
-async function adicionarMembroSetor() {
+async function adicionarMembroAreaNoProjeto() {
   const espaco = espacoDoProjetoAtual();
+  const p = currentProject();
   const select = $('selectNewSpaceMember');
-  if (espaco && select && select.value) {
-    const membroId = Number(select.value);
-    const lider = $('checkNewSpaceMemberLead') ? $('checkNewSpaceMemberLead').checked : false;
+  if (!espaco || !p || !select) return;
+  const ids = Array.from(select.selectedOptions || []).map(o => Number(o.value)).filter(Number.isFinite);
+  if (!ids.length) return;
+  const roleSelect = $('selectNewSpaceMemberRole');
+  const role = roleSelect && roleSelect.value === 'manager' ? 'manager' : 'member';
+  let ok = 0;
+  let erro = null;
+  for (const memberId of ids) {
     const r = await api(base() + '/spaces/' + espaco.id + '/members', {
       method: 'POST', headers: JSONHDR,
-      body: JSON.stringify({ member_id: membroId, is_lead: lider }),
+      body: JSON.stringify({ member_id: memberId, role }),
     });
-    if (!r.ok) {
-      toast((r.data && r.data.erro) || 'Falha ao adicionar pessoa.', true);
-    } else {
-      if ($('checkNewSpaceMemberLead')) $('checkNewSpaceMemberLead').checked = false;
-      const recarregado = await api(base() + '/spaces/' + espaco.id + '/members');
-      SPACE_MEMBERS = recarregado.ok && Array.isArray(recarregado.data) ? recarregado.data : SPACE_MEMBERS;
-      renderSpaceMembersModal();
-      carregarEquipeSetor();
-      toast('Pessoa adicionada ao setor.');
-    }
+    if (r.ok) ok += 1;
+    else erro = (r.data && r.data.erro) || erro;
   }
+  if (ok === 0) {
+    toast(erro || 'Falha ao adicionar pessoas à área.', true);
+    return;
+  }
+  await api(base() + '/projects/' + p.id + '/members'); // garante sync/ensure
+  const recarregado = await api(base() + '/projects/' + p.id + '/members');
+  SPACE_MEMBERS = recarregado.ok && Array.isArray(recarregado.data) ? recarregado.data : SPACE_MEMBERS;
+  renderSpaceMembersModal();
+  carregarPessoasProjeto();
+  await carregarOpcoesAreaNoModal();
+  if (roleSelect) roleSelect.value = 'member';
+  if (erro) toast(ok + ' pessoa(s) adicionada(s), mas houve falhas em algumas.', true);
+  else toast(ok === 1 ? 'Pessoa adicionada à área e ao projeto.' : ok + ' pessoas adicionadas à área e ao projeto.');
 }
 
-async function removerMembroSetor(memberId) {
-  const espaco = espacoDoProjetoAtual();
-  if (espaco) {
-    const r = await api(base() + '/spaces/' + espaco.id + '/members/' + memberId, { method: 'DELETE' });
-    if (!r.ok) {
-      toast((r.data && r.data.erro) || 'Falha ao remover pessoa.', true);
-    } else {
-      SPACE_MEMBERS = SPACE_MEMBERS.filter(sm => sm.member_id !== memberId);
-      renderSpaceMembersModal();
-      carregarEquipeSetor();
-      toast('Pessoa removida do setor.');
-    }
+async function alternarRelevanciaMembroProjeto(memberId, isRelevant) {
+  const p = currentProject();
+  if (!p) return;
+  const r = await api(base() + '/projects/' + p.id + '/members/' + memberId, {
+    method: 'PATCH', headers: JSONHDR,
+    body: JSON.stringify({ is_relevant: !!isRelevant }),
+  });
+  if (!r.ok) {
+    toast((r.data && r.data.erro) || 'Falha ao atualizar relevância.', true);
+  } else {
+    const recarregado = await api(base() + '/projects/' + p.id + '/members');
+    SPACE_MEMBERS = recarregado.ok && Array.isArray(recarregado.data) ? recarregado.data : SPACE_MEMBERS;
+    renderSpaceMembersModal();
+    carregarPessoasProjeto();
   }
 }
 
@@ -2271,6 +2379,40 @@ function bindEvents() {
   $('spaceCancel').addEventListener('click', () => { $('spaceOverlay').hidden = true; });
   $('spaceSave').addEventListener('click', salvarEspaco);
   $('spaceDelete').addEventListener('click', apagarEspaco);
+  const spaceMemberAdd = $('spaceMemberAdd');
+  if (spaceMemberAdd) spaceMemberAdd.addEventListener('click', () => {
+    const select = $('spaceMemberSelect');
+    const roleSel = $('spaceMemberRole');
+    if (!select) return;
+    const ids = Array.from(select.selectedOptions || []).map(o => Number(o.value)).filter(Number.isFinite);
+    if (!ids.length) return;
+    const role = roleSel && roleSel.value === 'manager' ? 'manager' : 'member';
+    ids.forEach(memberId => {
+      if (SPACE_MODAL_MEMBERS.some(m => m.member_id === memberId)) return;
+      const m = MEMBERS.find(x => x.id === memberId);
+      SPACE_MODAL_MEMBERS.push({ member_id: memberId, name: m ? m.name : 'Membro', role });
+    });
+    renderSpaceModalMembers();
+  });
+  const spaceMemberPendingList = $('spaceMemberPendingList');
+  if (spaceMemberPendingList) {
+    spaceMemberPendingList.addEventListener('click', e => {
+      const rem = e.target.closest('[data-space-modal-remove]');
+      if (rem) {
+        const id = Number(rem.dataset.spaceModalRemove);
+        SPACE_MODAL_MEMBERS = SPACE_MODAL_MEMBERS.filter(m => m.member_id !== id);
+        renderSpaceModalMembers();
+      }
+    });
+    spaceMemberPendingList.addEventListener('change', e => {
+      const roleSel = e.target.closest('[data-space-modal-role]');
+      if (roleSel) {
+        const id = Number(roleSel.dataset.spaceModalRole);
+        const item = SPACE_MODAL_MEMBERS.find(m => m.member_id === id);
+        if (item) item.role = roleSel.value === 'manager' ? 'manager' : 'member';
+      }
+    });
+  }
 
   $('spacesTree').addEventListener('click', e => {
     const add = e.target.closest('[data-add-proj-space]');
@@ -2329,10 +2471,11 @@ function bindEvents() {
   if (btnGerenciarEquipe) btnGerenciarEquipe.addEventListener('click', abrirGerenciarEquipe);
   $('spaceMembersClose').addEventListener('click', () => { $('spaceMembersOverlay').hidden = true; });
   $('spaceMembersDone').addEventListener('click', () => { $('spaceMembersOverlay').hidden = true; });
-  $('btnAddSpaceMember').addEventListener('click', adicionarMembroSetor);
-  $('spaceMembersList').addEventListener('click', e => {
-    const remover = e.target.closest('[data-remove-space-member]');
-    if (remover) removerMembroSetor(Number(remover.dataset.removeSpaceMember));
+  const btnAddSpaceMember = $('btnAddSpaceMember');
+  if (btnAddSpaceMember) btnAddSpaceMember.addEventListener('click', adicionarMembroAreaNoProjeto);
+  $('spaceMembersList').addEventListener('change', e => {
+    const rel = e.target.closest('[data-relevant-member]');
+    if (rel) alternarRelevanciaMembroProjeto(Number(rel.dataset.relevantMember), rel.checked);
   });
   $('spaceMembersOverlay').addEventListener('click', e => {
     if (e.target === $('spaceMembersOverlay')) $('spaceMembersOverlay').hidden = true;
@@ -2402,7 +2545,7 @@ function bindEvents() {
     const add = e.target.closest('[data-add-column]');
     const retry = e.target.closest('[data-retry-board]');
     const criar = e.target.closest('[data-create-first-project]');
-    const criarSetor = e.target.closest('[data-create-first-space]');
+    const criarArea = e.target.closest('[data-create-first-space]');
     const showQuick = e.target.closest('[data-show-quick-add]');
     const cancelQuick = e.target.closest('[data-cancel-quick-add]');
     const submitQuick = e.target.closest('[data-submit-quick-add]');
@@ -2431,7 +2574,7 @@ function bindEvents() {
       carregarProjeto();
     } else if (criar) {
       openCreateProjectModal(null);
-    } else if (criarSetor) {
+    } else if (criarArea) {
       openCreateSpaceModal();
     } else {
       const card = e.target.closest('[data-task-id]');

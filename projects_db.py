@@ -25,6 +25,7 @@ from models_projects import (
     Notification,
     Project,
     ProjectColumn,
+    ProjectMember,
     SavedFilter,
     Space,
     SpaceMember,
@@ -267,7 +268,7 @@ def delete_workspace_data(workspace_id: int, sess=None):
 
 
 def remove_member_references(member_id: int, sess=None):
-    """Limpa vínculos de um integrante removido (setores, watchers, tarefas)."""
+    """Limpa vínculos de um integrante removido (áreas, watchers, tarefas)."""
     if sess is None:
         with Session(get_engine()) as propria:
             remove_member_references(member_id, sess=propria)
@@ -281,7 +282,7 @@ def remove_member_references(member_id: int, sess=None):
     )
 
 
-# ─── Espaços (Setores) ────────────────────────────────────────────────────────
+# ─── Áreas (Spaces) ──────────────────────────────────────────────────────────
 
 
 def list_spaces(workspace_id: int, incluir_arquivados: bool = False):
@@ -313,16 +314,19 @@ def list_spaces(workspace_id: int, incluir_arquivados: bool = False):
                 sess.query(SpaceMember, Member)
                 .join(Member, Member.id == SpaceMember.member_id)
                 .filter(SpaceMember.space_id.in_(space_ids))
-                .order_by(SpaceMember.is_lead.desc(), func.lower(Member.name))
                 .all()
             )
             for sm, m in sm_rows:
+                role = _space_role(sm)
                 membros_por_espaco.setdefault(sm.space_id, []).append({
                     "id": m.id,
                     "name": m.name,
                     "color": m.color,
-                    "is_lead": bool(sm.is_lead),
+                    "is_lead": role == "manager",
+                    "role": role,
                 })
+            for sid in membros_por_espaco:
+                membros_por_espaco[sid].sort(key=lambda x: (0 if x["role"] == "manager" else 1, (x["name"] or "").lower()))
 
         saida = []
         for espaco in espacos:
@@ -363,6 +367,7 @@ def create_space(
     color: str | None = None,
     icon: str = "folder",
     team_id: int | None = None,
+    members: list | None = None,
     actor_user_id=None,
 ):
     nome = _texto(name, 80)
@@ -380,11 +385,30 @@ def create_space(
         )
         sess.add(espaco)
         sess.flush()
-        # Se associou equipe, adiciona membros da equipe ao setor automaticamente
+        # Se associou equipe, adiciona membros da equipe à área automaticamente
         if espaco.team_id:
             team_members = sess.query(TeamMember).filter_by(team_id=espaco.team_id).all()
             for tm in team_members:
-                sess.add(SpaceMember(space_id=espaco.id, member_id=tm.member_id, is_lead=bool(tm.is_leader)))
+                papel = "manager" if tm.is_leader else "member"
+                sess.add(SpaceMember(space_id=espaco.id, member_id=tm.member_id, is_lead=papel == "manager", role=papel))
+        if isinstance(members, list):
+            existentes = {
+                sm.member_id for sm in sess.query(SpaceMember).filter_by(space_id=espaco.id).all()
+            }
+            for item in members:
+                if not isinstance(item, dict):
+                    continue
+                mid = item.get("member_id")
+                if not isinstance(mid, int) or mid in existentes:
+                    continue
+                membro = sess.query(Member).filter_by(id=mid, workspace_id=workspace_id).first()
+                if not membro:
+                    continue
+                papel = item.get("role")
+                if papel not in ("manager", "member"):
+                    papel = "manager" if bool(item.get("is_lead")) else "member"
+                sess.add(SpaceMember(space_id=espaco.id, member_id=mid, is_lead=papel == "manager", role=papel))
+                existentes.add(mid)
         _registrar_atividade(
             sess, workspace_id, None, actor_user_id, "space", espaco.id,
             "space.created", {"name": espaco.name},
@@ -490,8 +514,15 @@ def delete_space(space_id: int, workspace_id: int, actor_user_id=None) -> bool:
         return True
 
 
+def _space_role(sm) -> str:
+    role = getattr(sm, "role", None) or ("manager" if getattr(sm, "is_lead", False) else "member")
+    if role not in ("manager", "member"):
+        role = "member"
+    return role
+
+
 def is_space_lead(space_id: int, user_id: int, workspace_id: int) -> bool:
-    """Verifica se o usuário é gerente (is_lead) do setor informado."""
+    """Verifica se o usuário é gerente da área informada."""
     if not user_id or not space_id:
         return False
     with Session(get_engine()) as sess:
@@ -500,9 +531,11 @@ def is_space_lead(space_id: int, user_id: int, workspace_id: int) -> bool:
             .join(Member, SpaceMember.member_id == Member.id)
             .filter(
                 SpaceMember.space_id == space_id,
-                SpaceMember.is_lead.is_(True),
                 Member.user_id == user_id,
                 Member.workspace_id == workspace_id,
+            )
+            .filter(
+                (SpaceMember.role == "manager") | (SpaceMember.is_lead.is_(True))
             )
             .first()
         )
@@ -520,11 +553,11 @@ def list_space_members(space_id: int, workspace_id: int):
             sess.query(SpaceMember, Member)
             .join(Member, Member.id == SpaceMember.member_id)
             .filter(SpaceMember.space_id == space_id)
-            .order_by(SpaceMember.is_lead.desc(), func.lower(Member.name))
             .all()
         )
         saida = []
         for sm, m in rows:
+            role = _space_role(sm)
             saida.append({
                 "id": sm.id,
                 "space_id": sm.space_id,
@@ -532,9 +565,11 @@ def list_space_members(space_id: int, workspace_id: int):
                 "name": m.name,
                 "course": m.course,
                 "color": m.color,
-                "is_lead": bool(sm.is_lead),
+                "is_lead": role == "manager",
+                "role": role,
                 "created_at": sm.created_at,
             })
+        saida.sort(key=lambda x: (0 if x["role"] == "manager" else 1, (x["name"] or "").lower()))
         return saida
 
 
@@ -543,20 +578,32 @@ def add_space_member(
     workspace_id: int,
     member_id: int,
     is_lead: bool = False,
+    role: str | None = None,
     actor_user_id=None,
 ):
     if not isinstance(space_id, int) or not isinstance(member_id, int):
         return None, "ID inválido."
+    papel = role if role in ("manager", "member") else ("manager" if is_lead else "member")
     with Session(get_engine()) as sess:
         espaco = sess.query(Space).filter_by(id=space_id, workspace_id=workspace_id).first()
         if not espaco:
-            return None, "Setor não encontrado."
+            return None, "Área não encontrada."
         membro = sess.query(Member).filter_by(id=member_id, workspace_id=workspace_id).first()
         if not membro:
             return None, "Membro não encontrado neste workspace."
         existente = sess.query(SpaceMember).filter_by(space_id=space_id, member_id=member_id).first()
+        projetos_area = sess.query(Project.id).filter_by(space_id=space_id, workspace_id=workspace_id).all()
+        projeto_ids = [p.id for p in projetos_area]
         if existente:
-            existente.is_lead = bool(is_lead)
+            existente.role = papel
+            existente.is_lead = papel == "manager"
+            if projeto_ids:
+                pms = sess.query(ProjectMember).filter(
+                    ProjectMember.project_id.in_(projeto_ids),
+                    ProjectMember.member_id == member_id,
+                ).all()
+                for pm in pms:
+                    pm.role = papel
             sess.commit()
             sess.refresh(existente)
             return {
@@ -565,13 +612,18 @@ def add_space_member(
                 "member_id": membro.id,
                 "name": membro.name,
                 "color": membro.color,
-                "is_lead": bool(existente.is_lead),
+                "is_lead": existente.is_lead,
+                "role": _space_role(existente),
             }, None
-        sm = SpaceMember(space_id=space_id, member_id=member_id, is_lead=bool(is_lead))
+        sm = SpaceMember(space_id=space_id, member_id=member_id, is_lead=papel == "manager", role=papel)
         sess.add(sm)
+        for pid in projeto_ids:
+            ja = sess.query(ProjectMember).filter_by(project_id=pid, member_id=member_id).first()
+            if not ja:
+                sess.add(ProjectMember(project_id=pid, member_id=member_id, role=papel, is_relevant=True))
         _registrar_atividade(
             sess, workspace_id, None, actor_user_id, "space", space_id,
-            "space.member_added", {"member_id": member_id, "name": membro.name, "is_lead": bool(is_lead)},
+            "space.member_added", {"member_id": member_id, "name": membro.name, "role": papel},
         )
         sess.commit()
         sess.refresh(sm)
@@ -581,13 +633,14 @@ def add_space_member(
             "member_id": membro.id,
             "name": membro.name,
             "color": membro.color,
-            "is_lead": bool(sm.is_lead),
+            "is_lead": sm.is_lead,
+            "role": _space_role(sm),
         }, None
 
 
 def get_space_member_emails(space_id: int, workspace_id: int) -> list[str]:
     """
-    Retorna lista de google_email dos membros do setor que possuem conta vinculada (User).
+    Retorna lista de google_email dos membros da área que possuem conta vinculada (User).
     Usado para notificações por e-mail.
     """
     if not isinstance(space_id, int):
@@ -620,6 +673,12 @@ def remove_space_member(space_id: int, workspace_id: int, member_id: int, actor_
             return False
         membro = sess.query(Member).filter_by(id=member_id).first()
         nome = membro.name if membro else f"Membro {member_id}"
+        projeto_ids = [p.id for p in sess.query(Project.id).filter_by(space_id=space_id, workspace_id=workspace_id).all()]
+        if projeto_ids:
+            sess.query(ProjectMember).filter(
+                ProjectMember.project_id.in_(projeto_ids),
+                ProjectMember.member_id == member_id,
+            ).delete(synchronize_session=False)
         sess.delete(sm)
         _registrar_atividade(
             sess, workspace_id, None, actor_user_id, "space", space_id,
@@ -627,6 +686,73 @@ def remove_space_member(space_id: int, workspace_id: int, member_id: int, actor_
         )
         sess.commit()
         return True
+
+
+def list_project_members(project_id: int, workspace_id: int):
+    if not isinstance(project_id, int):
+        return []
+    with Session(get_engine()) as sess:
+        projeto = _projeto_do_workspace(sess, project_id, workspace_id)
+        if not projeto:
+            return []
+        rows = (
+            sess.query(ProjectMember, Member)
+            .join(Member, Member.id == ProjectMember.member_id)
+            .filter(ProjectMember.project_id == project_id)
+            .all()
+        )
+        saida = []
+        for pm, m in rows:
+            role = pm.role if pm.role in ("manager", "member") else "member"
+            saida.append({
+                "id": pm.id,
+                "project_id": project_id,
+                "member_id": m.id,
+                "name": m.name,
+                "color": m.color,
+                "role": role,
+                "is_lead": role == "manager",
+                "is_relevant": bool(pm.is_relevant),
+            })
+        saida.sort(key=lambda x: (0 if x["role"] == "manager" else 1, 0 if x["is_relevant"] else 1, (x["name"] or "").lower()))
+        return saida
+
+
+def set_project_member_relevance(project_id: int, workspace_id: int, member_id: int, is_relevant: bool, actor_user_id=None):
+    if not isinstance(project_id, int) or not isinstance(member_id, int):
+        return None, "ID inválido."
+    with Session(get_engine()) as sess:
+        projeto = _projeto_do_workspace(sess, project_id, workspace_id)
+        if not projeto:
+            return None, "Projeto não encontrado."
+        pm = sess.query(ProjectMember).filter_by(project_id=project_id, member_id=member_id).first()
+        if not pm:
+            return None, "Pessoa não encontrada no projeto."
+        pm.is_relevant = bool(is_relevant)
+        sess.commit()
+        sess.refresh(pm)
+        return {"ok": True, "is_relevant": bool(pm.is_relevant)}, None
+
+
+def ensure_project_members_from_space(project_id: int, workspace_id: int):
+    with Session(get_engine()) as sess:
+        projeto = _projeto_do_workspace(sess, project_id, workspace_id)
+        if not projeto or not projeto.space_id:
+            return 0
+        membros_area = sess.query(SpaceMember).filter_by(space_id=projeto.space_id).all()
+        existentes = {
+            r.member_id for r in sess.query(ProjectMember).filter_by(project_id=project_id).all()
+        }
+        criados = 0
+        for sm in membros_area:
+            if sm.member_id in existentes:
+                continue
+            papel = _space_role(sm)
+            sess.add(ProjectMember(project_id=project_id, member_id=sm.member_id, role=papel, is_relevant=True))
+            criados += 1
+        if criados:
+            sess.commit()
+        return criados
 
 
 def get_space_board(space_id: int, workspace_id: int, filtros=None):
@@ -816,6 +942,16 @@ def create_project(
                     is_done=is_done,
                 )
             )
+        if valid_space_id:
+            membros_area = sess.query(SpaceMember).filter_by(space_id=valid_space_id).all()
+            for sm in membros_area:
+                papel = _space_role(sm)
+                sess.add(ProjectMember(
+                    project_id=projeto.id,
+                    member_id=sm.member_id,
+                    role=papel,
+                    is_relevant=True,
+                ))
         _registrar_atividade(
             sess, workspace_id, projeto.id, actor_user_id, "project", projeto.id,
             "project.created", {"name": projeto.name},
