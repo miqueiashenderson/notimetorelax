@@ -441,9 +441,12 @@
   .content-projects .main-app{height:100%;min-height:0;border:0;border-radius:0;}
   .content-projects .main-topbar{padding-left:28px;padding-right:28px;}
   .content-projects .content-area{padding-left:28px;padding-right:28px;}
-  .layout:has(.content-projects) .sidebar{width:280px;min-width:280px;}
-  .layout:has(.content-projects).sidebar-collapsed{grid-template-columns:72px 1fr;}
-  .layout:has(.content-projects).sidebar-collapsed .sidebar{width:72px;min-width:72px;}
+  @media (min-width:769px){
+    .layout:has(.content-projects){grid-template-columns:280px 1fr;}
+    .layout:has(.content-projects) .sidebar{width:280px;min-width:280px;}
+    .layout:has(.content-projects).sidebar-collapsed{grid-template-columns:72px 1fr;}
+    .layout:has(.content-projects).sidebar-collapsed .sidebar{width:72px;min-width:72px;}
+  }
   .layout:has(.content-projects).sidebar-collapsed .sidebar-switch-label,
   .layout:has(.content-projects).sidebar-collapsed .sidebar-switch-hint,
   .layout:has(.content-projects).sidebar-collapsed .sidebar-panel-head,
