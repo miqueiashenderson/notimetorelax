@@ -519,9 +519,13 @@ def _migrate(engine):
                 conn.execute(text(
                     "ALTER TABLE space_members ADD COLUMN role TEXT DEFAULT 'member'"
                 ))
-                conn.execute(text(
-                    "UPDATE space_members SET role = CASE WHEN is_lead = 1 THEN 'manager' ELSE 'member' END"
-                ))
+            # Idempotente: garante consistência mesmo se migração anterior falhou parcialmente.
+            conn.execute(text(
+                "UPDATE space_members SET role = 'manager' WHERE is_lead AND (role IS NULL OR role <> 'manager')"
+            ))
+            conn.execute(text(
+                "UPDATE space_members SET role = 'member' WHERE role IS NULL OR role = ''"
+            ))
 
 
 def create_workspace(
