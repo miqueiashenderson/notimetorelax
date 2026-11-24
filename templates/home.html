@@ -147,7 +147,7 @@
         <div class="team-card">
           <div class="team-header">
             <span class="team-bullet" style="background: {{ tm.color }};"></span>
-            <strong class="team-name">{{ tm.name }}</strong>
+            <strong class="team-name" title="{{ tm.name }}">{{ tm.name | replace('\\n', '') | replace('\\r', '') }}</strong>
             <span class="team-score">{{ tm.points }} pts</span>
           </div>
           <div class="team-progress-wrap">

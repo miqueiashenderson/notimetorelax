@@ -98,6 +98,30 @@ def test_escala_destaca_equipes_do_usuario():
     )
 
 
+def test_nome_da_equipe_nao_quebra_em_linhas():
+    """Nomes como `Estr\\nutur\\na` devem virar `Estrutura` em uma linha só."""
+    html = _template()
+    js = _script()
+
+    m = re.search(r"function textoNomeEquipe\(valor\)\s*\{([^}]*)\}", js)
+    assert m, "textoNomeEquipe() não encontrada em static/escala.js"
+    corpo = m.group(1)
+    assert r"/(\\r)?\\n/g" in corpo, "a função deve remover '\\n' literais do nome"
+    assert "'\\n'" not in corpo and "'\\r'" not in corpo, (
+        "a função não deve converter '\\n' em quebra de linha real"
+    )
+    assert "textoNomeEquipe(t.name)" in js
+    assert "textoNomeEquipe(team.name)" in js
+
+    bloco = re.search(r"\.team-name\s*\{([^}]*)\}", html)
+    assert bloco, "CSS .team-name não encontrado no template"
+    css = bloco.group(1)
+    assert "white-space:nowrap" in css
+    assert "text-overflow:ellipsis" in css
+    assert "pre-line" not in css
+    assert "overflow-wrap:anywhere" not in css
+
+
 def test_escala_template_tem_ajustes_mobile():
     html = _template()
     assert "max-height:calc(100dvh - 40px)" in html

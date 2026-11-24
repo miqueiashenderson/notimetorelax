@@ -29,7 +29,7 @@ function saveExpandedTeams(){
 }
 function textoNomeEquipe(valor){
   const texto = valor == null ? '' : String(valor);
-  return texto.replace(/\\r?\\n/g, '\n');
+  return texto.replace(/(\\r)?\\n/g, '').trim();
 }
 let SCHEDULE = DADOS_ESCALA.schedule || [];
 const USER = DADOS_ESCALA.user;
@@ -234,7 +234,7 @@ function renderTeams(){
     const nm = document.createElement('span');
     nm.className = 'team-name';
     nm.textContent = textoNomeEquipe(t.name);
-    nm.title = String(t.name || '');
+    nm.title = textoNomeEquipe(t.name);
     head.append(dot, nm);
     if(mine){
       const badge = document.createElement('span');
@@ -475,7 +475,7 @@ function renderFilters(){
     dot.className = 'avatar-dot';
     dot.style.background = t.color;
     b.appendChild(dot);
-    b.appendChild(document.createTextNode(' ' + t.name));
+    b.appendChild(document.createTextNode(' ' + textoNomeEquipe(t.name)));
     if(mine){
       const pill = document.createElement('span');
       pill.className = 'my-team-pill';
@@ -605,7 +605,7 @@ function buildChip(e){
   nm.className = 'sched-team';
   let teamLabel = 'Equipe removida';
   if(team){
-    teamLabel = team.name;
+    teamLabel = textoNomeEquipe(team.name);
   }
   nm.textContent = teamLabel;
   chip.appendChild(nm);
@@ -943,7 +943,7 @@ function conflictMsg(data){
 }
 
 function prepareModalFields(){
-  const options = manageableTeams().map(t => ({value:t.id, label:t.name, color:t.color}));
+  const options = manageableTeams().map(t => ({value:t.id, label:textoNomeEquipe(t.name), color:t.color}));
   if(!options.length){
     uiToast('Você ainda não pode editar nenhuma equipe.', 'erro');
     return null;
@@ -1128,7 +1128,7 @@ async function createTeam(){
 }
 
 async function renameTeam(team){
-  const name = await uiPrompt('Novo nome da equipe', team.name, {title:'Renomear equipe', okLabel:'Salvar'});
+  const name = await uiPrompt('Novo nome da equipe', textoNomeEquipe(team.name), {title:'Renomear equipe', okLabel:'Salvar'});
   if(name === null) return;
   if(!name.trim()){ uiToast('Nome inválido.', 'erro'); return; }
   const res = await api(`/api/workspace/${WORKSPACE.slug}/teams/${team.id}`, {
@@ -1142,14 +1142,14 @@ async function renameTeam(team){
 }
 
 async function removeTeam(team){
-  if(!await uiConfirm(`Apagar a equipe "${team.name}"? As entradas da escala dela também serão removidas.`, {title:'Apagar equipe', okLabel:'Apagar', danger:true})) return;
+  if(!await uiConfirm(`Apagar a equipe "${textoNomeEquipe(team.name)}"? As entradas da escala dela também serão removidas.`, {title:'Apagar equipe', okLabel:'Apagar', danger:true})) return;
   const res = await api(`/api/workspace/${WORKSPACE.slug}/teams/${team.id}`, {method:'DELETE'});
   if(!res.ok || (res.data && res.data.erro)){ uiToast((res.data&&res.data.erro)||'Erro ao apagar.', 'erro'); return; }
   removeTeamLocal(team.id);
   renderTeams();
   renderFilters();
   renderGrid();
-  uiToast(`Equipe "${team.name}" apagada.`);
+  uiToast(`Equipe "${textoNomeEquipe(team.name)}" apagada.`);
 }
 
 function closeTeamMembersModal(){
@@ -1204,7 +1204,7 @@ function openTeamMembersModal(teamId){
   TEAM_ADD_SELECTED = new Set();
   const overlay = document.getElementById('teamMembersOverlay');
   const subtitle = document.getElementById('teamMembersSubtitle');
-  if(subtitle) subtitle.textContent = 'Selecione as pessoas para adicionar à equipe "' + (team.name || '') + '".';
+  if(subtitle) subtitle.textContent = 'Selecione as pessoas para adicionar à equipe "' + textoNomeEquipe(team.name) + '".';
   const search = document.getElementById('teamMembersSearch');
   if(search) search.value = '';
   renderTeamMembersPicker();
