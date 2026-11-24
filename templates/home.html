@@ -88,7 +88,7 @@
   </div>
 </section>
 
-<!-- Grid Duplo: Ranking de Produtividade & Desempenho por Equipe -->
+<!-- Grid Duplo: Ranking de Produtividade & Desempenho por Área -->
 <div class="dashboard-split">
   <!-- Ranking de Produtividade -->
   <section class="section-block ranking-section">
@@ -134,16 +134,16 @@
     </div>
   </section>
 
-  <!-- Desempenho por Equipe e Projetos -->
+  <!-- Desempenho por Área e Projetos -->
   <section class="section-block teams-section">
     <div class="section-header">
-      <h2>👥 Desempenho por Equipe</h2>
-      <span class="badge">Setores & Times</span>
+      <h2>Desempenho por Área</h2>
+      <span class="badge">Áreas</span>
     </div>
 
     <div class="teams-list">
-      {% if metrics and metrics.teams %}
-        {% for tm in metrics.teams %}
+      {% if metrics and metrics.areas %}
+        {% for tm in metrics.areas %}
         <div class="team-card">
           <div class="team-header">
             <span class="team-bullet" style="background: {{ tm.color }};"></span>
@@ -165,7 +165,7 @@
         </div>
         {% endfor %}
       {% else %}
-        <div class="empty-state">Nenhuma equipe cadastrada ainda.</div>
+        <div class="empty-state">Nenhuma área cadastrada ainda.</div>
       {% endif %}
     </div>
 

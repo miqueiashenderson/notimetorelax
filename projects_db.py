@@ -2956,13 +2956,20 @@ def get_workspace_dashboard_metrics(workspace_id: int):
                 "points": 0,
             }
 
-        # ─── Estatísticas por Equipe ───────────────────────────────────────
-        team_stats = {}
-        for t_id, t_info in times_map.items():
-            team_stats[t_id] = {
-                "id": t_id,
-                "name": t_info["name"],
-                "color": t_info["color"],
+        # ─── Estatísticas por Área ─────────────────────────────────────────
+        espacos = {
+            s.id: s
+            for s in sess.query(Space).filter_by(workspace_id=workspace_id).all()
+        }
+        projeto_espaco = {p.id: p.space_id for p in projetos}
+        area_stats = {}
+        for s_id, s in espacos.items():
+            if s.archived_at:
+                continue
+            area_stats[s_id] = {
+                "id": s_id,
+                "name": s.name,
+                "color": s.color,
                 "total": 0,
                 "done": 0,
                 "open": 0,
@@ -2974,7 +2981,6 @@ def get_workspace_dashboard_metrics(workspace_id: int):
         # Processamento das tarefas
         for t in tarefas:
             m_id = t.assignee_member_id
-            t_id = t.assignee_team_id
             est = float(t.estimate or 0)
             is_done = bool(t.completed_at)
             is_overdue = not is_done and bool(t.due_date and t.due_date < hoje)
@@ -2998,9 +3004,10 @@ def get_workspace_dashboard_metrics(workspace_id: int):
                         st["overdue"] += 1
                         st["points"] = max(0, st["points"] - 15)
 
-            # Por equipe
-            if t_id and t_id in team_stats:
-                st = team_stats[t_id]
+            # Por área
+            s_id = projeto_espaco.get(t.project_id)
+            if s_id and s_id in area_stats:
+                st = area_stats[s_id]
                 st["total"] += 1
                 if is_done:
                     st["done"] += 1
@@ -3023,12 +3030,12 @@ def get_workspace_dashboard_metrics(workspace_id: int):
         for idx, item in enumerate(ranking):
             item["rank"] = idx + 1
 
-        # Monta lista de equipes
-        teams_list = list(team_stats.values())
-        for tm in teams_list:
-            tm["estimate_done"] = round(tm["estimate_done"], 1)
-            tm["rate"] = round((tm["done"] / tm["total"] * 100), 1) if tm["total"] > 0 else 0.0
-        teams_list.sort(key=lambda x: (-x["done"], -x["total"], x["name"].lower()))
+        # Monta lista de áreas
+        areas_list = list(area_stats.values())
+        for ar in areas_list:
+            ar["estimate_done"] = round(ar["estimate_done"], 1)
+            ar["rate"] = round((ar["done"] / ar["total"] * 100), 1) if ar["total"] > 0 else 0.0
+        areas_list.sort(key=lambda x: (-x["done"], -x["total"], x["name"].lower()))
 
         # Projetos resumo
         projects_summary = []
@@ -3063,7 +3070,8 @@ def get_workspace_dashboard_metrics(workspace_id: int):
                 "done_estimate": round(done_estimate, 1),
             },
             "ranking": ranking,
-            "teams": teams_list,
+            "areas": areas_list,
+            "teams": areas_list,
             "projects": projects_summary,
         }
 
