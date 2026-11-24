@@ -230,6 +230,7 @@ function renderGrid(){
 
       const td = document.createElement('td');
       td.className = 'cell';
+      if (d >= 5) td.classList.add('weekend-cell');
       td.style.background = pool.length ? colorForRatio(ratio) : '#202024';
 
       if (only100Mode && (freeCount < pool.length || pool.length === 0)) {

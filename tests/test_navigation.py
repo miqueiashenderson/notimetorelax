@@ -170,6 +170,16 @@ def test_landing_redireciona_para_home_apos_criar_ou_acessar():
     assert '"/workspace/" + slug + "/home"' in js
 
 
+def test_grade_disponibilidade_tem_cabecalho_fixo_e_legenda():
+    html = (ROOT / "templates" / "dashboard.html").read_text()
+    js = (ROOT / "static" / "disponibilidade.js").read_text()
+    assert "position:sticky" in html
+    assert "th.time-col" in html
+    assert "weekend-cell" in html
+    assert "legend-label" in html
+    assert "weekend-cell" in js
+
+
 def test_dashboard_sem_alert_confirm_nativo():
     js = (ROOT / "static" / "disponibilidade.js").read_text()
     assert "alert(" not in js

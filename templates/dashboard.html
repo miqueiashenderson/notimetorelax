@@ -193,44 +193,58 @@
   /* Grade de Horários */
   .grid-wrap{
     margin-top:18px;
-    overflow-x:auto;
+    overflow:auto;
+    max-height:min(72vh, 860px);
     background:var(--surface);
     border:1px solid var(--line);
-    border-radius:10px;
-    box-shadow:0 4px 20px rgba(0,0,0,0.35);
+    border-radius:12px;
+    box-shadow:0 8px 28px rgba(0,0,0,.35);
   }
-  table{border-collapse:collapse;width:100%;font-family:var(--mono);font-size:11.5px;}
-  th, td{border:1px solid var(--line);text-align:center;vertical-align:top;padding:0;}
+  table{border-collapse:separate;border-spacing:0;width:100%;font-family:var(--mono);font-size:11.5px;}
+  th, td{border:0;border-right:1px solid var(--line-subtle);border-bottom:1px solid var(--line-subtle);text-align:center;vertical-align:top;padding:0;}
   th{
-    background:var(--surface-2);
+    position:sticky;
+    top:0;
+    z-index:5;
+    background:linear-gradient(180deg,var(--surface-2),#202024);
     color:var(--fg);
-    font-weight:600;
-    padding:10px 4px;
-    letter-spacing:.04em;
-    font-size:12px;
+    font-weight:700;
+    padding:12px 6px;
+    letter-spacing:.08em;
+    font-size:10.5px;
+    text-transform:uppercase;
+    box-shadow:0 1px 0 var(--line);
   }
-  th.weekend{color:var(--yellow);}
+  th.weekend{color:var(--yellow);background:linear-gradient(180deg,rgba(241,194,27,.12),rgba(241,194,27,.04)),var(--surface-2);}
   .time-col{
+    position:sticky;
+    left:0;
+    z-index:4;
     background:var(--surface-2);
     color:var(--dim);
     white-space:nowrap;
-    padding:6px 12px;
+    padding:8px 12px;
     font-size:11px;
     text-align:center;
     vertical-align:middle;
-    font-weight:500;
+    font-weight:600;
+    border-right:1px solid var(--line) !important;
+    box-shadow:2px 0 6px rgba(0,0,0,.22);
   }
+  th.time-col{z-index:7;}
+  tr:hover .time-col{color:var(--cyan);}
 
   .cell{
     width:135px;
-    min-height:56px;
+    min-height:62px;
     cursor:pointer;
     position:relative;
-    padding:6px 5px;
+    padding:8px 6px;
     vertical-align:middle;
     transition:outline .1s, filter .15s, opacity .15s;
     user-select:none;
   }
+  td.weekend-cell::before{content:"";position:absolute;inset:0;background:rgba(241,194,27,.045);pointer-events:none;}
   .cell:hover{
     outline:2px solid var(--cyan);
     outline-offset:-2px;
@@ -266,8 +280,9 @@
     color:#5ce485;
     font-weight:700;
     font-size:10px;
-    padding:3px 6px;
-    border-radius:4px;
+    padding:3px 8px;
+    border-radius:20px;
+    letter-spacing:.04em;
   }
   .badge-full-busy{
     display:inline-flex;
@@ -277,8 +292,9 @@
     border:1px solid rgba(238, 83, 150, 0.4);
     color:#ff8389;
     font-size:10px;
-    padding:3px 6px;
-    border-radius:4px;
+    padding:3px 8px;
+    border-radius:20px;
+    letter-spacing:.04em;
   }
   .badge-mixed{
     display:flex;
@@ -455,17 +471,19 @@
   .legend{
     display:flex;
     align-items:center;
-    gap:14px;
+    gap:12px;
     padding:12px 18px;
     font-family:var(--mono);
     font-size:11px;
     color:var(--dim);
     flex-wrap:wrap;
     border-top:1px solid var(--line);
-    background:var(--surface);
+    background:linear-gradient(180deg,var(--surface-2),var(--surface));
   }
-  .legend .scale{display:flex;height:10px;width:160px;border-radius:3px;overflow:hidden;}
+  .legend-label{color:var(--fg);font-weight:700;text-transform:uppercase;letter-spacing:.08em;font-size:10px;padding-right:10px;border-right:1px solid var(--line);}
+  .legend .scale{display:flex;height:8px;width:180px;border-radius:20px;overflow:hidden;border:1px solid var(--line);}
   .legend .scale div{flex:1;}
+  .legend .legend-item{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;background:var(--surface);border:1px solid var(--line);border-radius:20px;}
 
   .detail{margin-top:20px;display:none;}
   .detail.show{display:block;}
@@ -586,6 +604,7 @@
   <section class="grid-wrap">
     <table id="grid"></table>
     <div class="legend">
+      <span class="legend-label">Legenda</span>
       <span>Menos livres</span>
       <div class="scale">
         <div style="background:#3a1620"></div>
@@ -596,8 +615,8 @@
         <div style="background:#42be65"></div>
       </div>
       <span>Mais livres</span>
-      <span style="display:inline-flex;align-items:center;gap:6px;"><span class="avatar-dot" style="background:#ff6b6b"></span> em aula</span>
-      <span style="display:inline-flex;align-items:center;gap:6px;"><span class="avatar-dot extra" style="background:#ff9f43"></span> outro compromisso</span>
+      <span class="legend-item"><span class="avatar-dot" style="background:#ff6b6b"></span> em aula</span>
+      <span class="legend-item"><span class="avatar-dot extra" style="background:#ff9f43"></span> outro compromisso</span>
       <span style="margin-left:auto;font-size:10.5px;color:var(--cyan);">Dica: toque ou passe o mouse sobre um horário para ver quem está livre.</span>
     </div>
   </section>
