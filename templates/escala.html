@@ -52,6 +52,13 @@
   .btn-danger:hover{border-color:var(--magenta);background:rgba(238,83,150,.14);}
   .btn:disabled{opacity:.5;cursor:not-allowed;}
   .btn-filter.active{background:var(--cyan);color:var(--bg);border-color:var(--cyan);font-weight:700;}
+  .btn-filter.my-team-filter{border-color:rgba(61,219,217,.45);}
+  .my-team-pill{
+    font-family:var(--mono);font-size:9px;text-transform:uppercase;letter-spacing:.04em;
+    color:var(--cyan);border:1px solid rgba(61,219,217,.45);border-radius:4px;padding:1px 4px;
+    margin-left:2px;
+  }
+  .btn-filter.active .my-team-pill{color:var(--bg);border-color:rgba(0,0,0,.2);background:rgba(0,0,0,.08);}
   .btn-erase{border-color:var(--magenta);color:var(--magenta);}
   .btn-erase:hover{border-color:var(--magenta);background:rgba(238,83,150,.12);}
   .btn-erase.active{background:var(--magenta);color:var(--bg);border-color:var(--magenta);font-weight:700;}
@@ -77,9 +84,18 @@
   .team-card{
     background:var(--surface-2);border:1px solid var(--line);border-radius:8px;padding:12px;
   }
+  .team-card.my-team{
+    border-color:rgba(61,219,217,.55);
+    box-shadow:0 0 0 1px rgba(61,219,217,.18), 0 8px 24px rgba(0,0,0,.22);
+  }
   .team-head{display:flex;align-items:center;gap:8px;margin-bottom:8px;}
   .team-dot{width:10px;height:10px;border-radius:3px;flex:none;}
   .team-name{font-family:var(--mono);font-weight:600;font-size:13px;}
+  .my-team-badge{
+    font-family:var(--mono);font-size:9px;text-transform:uppercase;letter-spacing:.06em;
+    color:var(--cyan);border:1px solid rgba(61,219,217,.5);border-radius:4px;padding:1px 5px;
+    background:rgba(61,219,217,.10);white-space:nowrap;
+  }
   .team-count{margin-left:auto;font-size:10.5px;color:var(--dim);font-family:var(--mono);}
   .team-members{display:flex;flex-direction:column;gap:4px;margin-bottom:8px;}
   .team-member{display:flex;align-items:center;gap:7px;font-size:12.5px;}
@@ -147,8 +163,13 @@
     background:rgba(0,0,0,.32);border-radius:5px;padding:4px 16px 4px 6px;margin-bottom:4px;
     position:relative;
   }
+  .sched-chip.my-team{
+    background:rgba(61,219,217,.10);
+    box-shadow:inset 0 0 0 1px rgba(61,219,217,.22);
+  }
   .sched-chip.editable{cursor:grab;}
   .sched-chip.editable:hover{background:rgba(61,219,217,.14);}
+  .sched-chip.my-team.editable:hover{background:rgba(61,219,217,.18);}
   .sched-chip .drag-handle{
     position:absolute;top:2px;right:3px;font-size:10px;line-height:1;color:var(--dim);
     user-select:none;
@@ -162,6 +183,11 @@
     pointer-events:none;display:none;box-shadow:0 8px 24px rgba(0,0,0,.6);
   }
   .sched-team{font-family:var(--mono);font-size:10px;font-weight:700;color:var(--fg);}
+  .my-team-chip-tag{
+    align-self:flex-start;font-family:var(--mono);font-size:8.5px;text-transform:uppercase;
+    letter-spacing:.05em;padding:1px 5px;border-radius:4px;color:var(--cyan);
+    border:1px solid rgba(61,219,217,.45);background:rgba(61,219,217,.10);
+  }
   .sched-task{font-size:10.5px;color:var(--dim);word-break:break-word;}
   .sched-status{
     align-self:flex-start;font-family:var(--mono);font-size:8.5px;text-transform:uppercase;
@@ -257,6 +283,7 @@
       <h2 style="margin:0;">Filtrar equipes na grade</h2>
       <div class="row-flex">
         <button class="btn" id="btnAllTeams">Todas</button>
+        <button class="btn" id="btnMyTeams">Minhas equipes</button>
         <button class="btn" id="btnNoTeams">Nenhuma</button>
         <button class="btn btn-filter" id="btnWeekend">Fim de semana</button>
         <button class="btn btn-erase" id="btnErase" hidden>🗑 Apagar blocos</button>
@@ -271,6 +298,7 @@
       <span><span class="dot" style="background:var(--cyan)"></span>Planejado</span>
       <span><span class="dot" style="background:var(--yellow)"></span>Em andamento</span>
       <span><span class="dot" style="background:var(--green)"></span>Concluído</span>
+      <span><span class="dot" style="background:var(--cyan);box-shadow:0 0 0 2px rgba(61,219,217,.28)"></span>Sua equipe</span>
       <span style="color:var(--yellow)">⚠ conflito com aula/compromisso</span>
       <span style="margin-left:auto;color:var(--cyan)" id="gridHint"></span>
     </div>

@@ -68,3 +68,31 @@ def test_template_injeta_dados_e_carrega_script_externo():
     assert "DADOS_ESCALA" in js, (
         "o script externo deve ler os dados injetados pelo template"
     )
+
+
+def test_escala_destaca_equipes_do_usuario():
+    """A escala deve deixar claro quais equipes incluem o usuário logado."""
+    html = _template()
+    js = _script()
+
+    for elem in ('id="btnMyTeams"', 'Minhas equipes', 'Sua equipe'):
+        assert elem in html, f"marcador ausente no template: {elem}"
+
+    for trecho in (
+        "computeMyTeams",
+        "isMyTeam",
+        "MY_TEAMS",
+        "my-team-badge",
+        "my-team-filter",
+        "my-team-pill",
+        "my-team-chip-tag",
+        "btnMyTeams",
+    ):
+        assert trecho in js, f"marcador ausente no script: {trecho}"
+
+    assert "chip.classList.add('my-team')" in js, (
+        "os blocos da grade devem receber classe quando a equipe é do usuário"
+    )
+    assert "card.classList.add('my-team')" in js, (
+        "os cards de equipe devem receber classe quando incluem o usuário"
+    )

@@ -27,6 +27,30 @@ let selectedTeams = new Set(TEAMS.map(t => t.id));
 let showWeekend = SCHEDULE.some(e => e.day >= 5);
 let modalEntryId = null;
 let eraseMode = false;
+let MY_TEAMS = new Set();
+
+function computeMyTeams(){
+  const ids = new Set();
+  if(USER && USER.id != null){
+    TEAMS.forEach(t => {
+      let mine = false;
+      const members = Array.isArray(t.members) ? t.members : [];
+      members.forEach(m => {
+        if(m.user_id === USER.id){
+          mine = true;
+        }
+      });
+      if(mine){
+        ids.add(t.id);
+      }
+    });
+  }
+  MY_TEAMS = ids;
+}
+
+function isMyTeam(teamId){
+  return MY_TEAMS.has(teamId);
+}
 
 function teamById(id){ return TEAMS.find(t => t.id === id) || null; }
 function canManageTeam(id){ return IS_ADMIN || LEADING.has(id); }
@@ -118,7 +142,20 @@ async function refresh(){
   renderAll();
 }
 
-function renderAll(){ renderTeams(); renderFilters(); renderGrid(); renderAdmins(); }
+function updateMyTeamsButton(){
+  const myBtn = document.getElementById('btnMyTeams');
+  if(myBtn){
+    const hasMine = MY_TEAMS.size > 0;
+    let title = 'Você não faz parte de nenhuma equipe';
+    if(hasMine){
+      title = 'Mostrar apenas as equipes em que você participa';
+    }
+    myBtn.disabled = !hasMine;
+    myBtn.title = title;
+  }
+}
+
+function renderAll(){ computeMyTeams(); renderTeams(); renderFilters(); renderGrid(); renderAdmins(); updateMyTeamsButton(); }
 
 // Atualizações locais do estado (evitam um GET completo a cada escrita).
 function upsertEntries(novas){
@@ -138,11 +175,13 @@ function upsertTeam(team){
   const idx = TEAMS.findIndex(t => t.id === team.id);
   if(idx >= 0) TEAMS[idx] = team;
   else TEAMS.push(team);
+  computeMyTeams();
 }
 function removeTeamLocal(teamId){
   TEAMS = TEAMS.filter(t => t.id !== teamId);
   selectedTeams.delete(teamId);
   SCHEDULE = SCHEDULE.filter(e => e.team_id !== teamId);
+  computeMyTeams();
 }
 
 // ─── Equipes ────────────────────────────────────────────────────────────────
@@ -167,6 +206,10 @@ function renderTeams(){
   TEAMS.forEach(t => {
     const card = document.createElement('div');
     card.className = 'team-card';
+    const mine = isMyTeam(t.id);
+    if(mine){
+      card.classList.add('my-team');
+    }
 
     const head = document.createElement('div');
     head.className = 'team-head';
@@ -176,10 +219,21 @@ function renderTeams(){
     const nm = document.createElement('span');
     nm.className = 'team-name';
     nm.textContent = t.name;
+    head.append(dot, nm);
+    if(mine){
+      const badge = document.createElement('span');
+      badge.className = 'my-team-badge';
+      badge.textContent = 'Sua equipe';
+      head.appendChild(badge);
+    }
     const count = document.createElement('span');
     count.className = 'team-count';
-    count.textContent = `${t.members.length} integrante${t.members.length === 1 ? '' : 's'}`;
-    head.append(dot, nm, count);
+    let integrantesLabel = 'integrantes';
+    if(t.members.length === 1){
+      integrantesLabel = 'integrante';
+    }
+    count.textContent = `${t.members.length} ${integrantesLabel}`;
+    head.appendChild(count);
     card.appendChild(head);
 
     const list = document.createElement('div');
@@ -381,20 +435,39 @@ function renderFilters(){
   }
   TEAMS.forEach(t => {
     const b = document.createElement('button');
-    b.className = 'btn btn-filter' + (selectedTeams.has(t.id) ? ' active' : '');
+    b.className = 'btn btn-filter';
+    if(selectedTeams.has(t.id)){
+      b.classList.add('active');
+    }
+    const mine = isMyTeam(t.id);
+    if(mine){
+      b.classList.add('my-team-filter');
+      b.title = 'Você faz parte desta equipe';
+    }
     const dot = document.createElement('span');
     dot.className = 'avatar-dot';
     dot.style.background = t.color;
     b.appendChild(dot);
     b.appendChild(document.createTextNode(' ' + t.name));
+    if(mine){
+      const pill = document.createElement('span');
+      pill.className = 'my-team-pill';
+      pill.textContent = 'Sua';
+      b.appendChild(pill);
+    }
     b.onclick = () => {
       window.__filtersTouched = true;
-      selectedTeams.has(t.id) ? selectedTeams.delete(t.id) : selectedTeams.add(t.id);
+      if(selectedTeams.has(t.id)){
+        selectedTeams.delete(t.id);
+      } else {
+        selectedTeams.add(t.id);
+      }
       renderFilters();
       renderGrid();
     };
     box.appendChild(b);
   });
+  updateMyTeamsButton();
 }
 
 function renderGrid(){
@@ -493,14 +566,29 @@ function renderGrid(){
 
 function buildChip(e){
   const team = teamById(e.team_id);
+  const mine = team ? isMyTeam(team.id) : false;
   const chip = document.createElement('div');
   chip.className = 'sched-chip st-' + e.status;
+  if(mine){
+    chip.classList.add('my-team');
+  }
   chip.style.borderLeftColor = team ? team.color : '#888';
 
   const nm = document.createElement('span');
   nm.className = 'sched-team';
-  nm.textContent = team ? team.name : 'Equipe removida';
+  let teamLabel = 'Equipe removida';
+  if(team){
+    teamLabel = team.name;
+  }
+  nm.textContent = teamLabel;
   chip.appendChild(nm);
+
+  if(mine){
+    const myTag = document.createElement('span');
+    myTag.className = 'my-team-chip-tag';
+    myTag.textContent = 'Sua equipe';
+    chip.appendChild(myTag);
+  }
 
   if(e.task){
     const tk = document.createElement('span');
@@ -525,11 +613,17 @@ function buildChip(e){
   if(canManageTeam(e.team_id)){
     chip.classList.add('editable');
     chip.dataset.entryId = String(e.id);
-    chip.title = 'Clique para editar ou arraste o ⠿ para estender a vários horários';
+    let title = 'Clique para editar ou arraste o ⠿ para estender a vários horários';
+    if(mine){
+      title = 'Sua equipe. ' + title;
+    }
+    chip.title = title;
     const handle = document.createElement('span');
     handle.className = 'drag-handle';
     handle.textContent = '⠿';
     chip.appendChild(handle);
+  } else if(mine){
+    chip.title = 'Você faz parte desta equipe';
   }
   return chip;
 }
@@ -1001,6 +1095,7 @@ async function createTeam(){
     renderTeams();
     renderFilters();
     renderGrid();
+    updateMyTeamsButton();
   }
   uiToast(`Equipe "${name}" criada.`);
 }
@@ -1037,7 +1132,9 @@ async function addMemberToTeam(teamId, memberId){
   if(!res.ok || (res.data && res.data.erro)){ uiToast((res.data&&res.data.erro)||'Erro ao adicionar.', 'erro'); return; }
   upsertTeam(res.data);
   renderTeams();
+  renderFilters();
   renderGrid();
+  updateMyTeamsButton();
 }
 
 async function removeMemberFromTeam(teamId, memberId, name){
@@ -1047,8 +1144,11 @@ async function removeMemberFromTeam(teamId, memberId, name){
   const t = TEAMS.find(x => x.id === teamId);
   if(t && Array.isArray(t.members)){
     t.members = t.members.filter(m => m.member_id !== memberId);
+    computeMyTeams();
     renderTeams();
+    renderFilters();
     renderGrid();
+    updateMyTeamsButton();
   } else {
     await refresh();
   }
@@ -1062,7 +1162,9 @@ async function setLeader(teamId, memberId, isLeader){
   if(res.data && res.data.id){
     upsertTeam(res.data);
     renderTeams();
+    renderFilters();
     renderGrid();
+    updateMyTeamsButton();
   } else {
     await refresh();
   }
@@ -1087,6 +1189,22 @@ document.getElementById('btnAllTeams')?.addEventListener('click', () => {
   window.__filtersTouched = true;
   selectedTeams = new Set(TEAMS.map(t => t.id));
   renderFilters(); renderGrid();
+});
+document.getElementById('btnMyTeams')?.addEventListener('click', () => {
+  window.__filtersTouched = true;
+  if(MY_TEAMS.size === 0){
+    uiToast('Você não faz parte de nenhuma equipe.', 'erro');
+  } else {
+    const ids = new Set();
+    MY_TEAMS.forEach(id => {
+      if(TEAMS.some(t => t.id === id)){
+        ids.add(id);
+      }
+    });
+    selectedTeams = ids;
+    renderFilters();
+    renderGrid();
+  }
 });
 document.getElementById('btnNoTeams')?.addEventListener('click', () => {
   window.__filtersTouched = true;
