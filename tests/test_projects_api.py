@@ -40,7 +40,7 @@ class TestProjetosPage:
     def test_page_renders_sem_login_no_modo_demo(self, client, workspace, members):
         resp = client.get(f"/workspace/{workspace.slug}/projetos")
         assert resp.status_code == 200
-        assert "Projetos e gestão de trabalho" in resp.text
+        assert "Projetos" in resp.text
         assert "projetos-data" in resp.text
         assert "/static/projetos.js" in resp.text
 

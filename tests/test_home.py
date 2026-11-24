@@ -3,7 +3,7 @@ def test_home_renders_and_onboarding(client, workspace, members):
     assert resp.status_code == 200
     assert "Início" in resp.text
     assert "Ranking da Equipe" in resp.text
-    assert "Desempenho por Equipe" in resp.text
+    assert "Desempenho por Área" in resp.text
     assert "Visão Geral de Demandas" in resp.text
 
 def test_home_workspace_inexistente(client):
