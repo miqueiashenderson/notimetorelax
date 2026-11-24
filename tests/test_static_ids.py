@@ -43,6 +43,14 @@ def test_painel_de_metricas_renderiza_todos_os_graficos():
     assert "<svg" in js, "os gráficos de linha e rosca devem usar SVG puro"
 
 
+def test_areas_do_sidebar_comecam_recolhidas():
+    js = (ROOT / "static" / "projetos.js").read_text()
+    assert "const ESPACOS_EXPANDIDOS = new Set();" in js
+    assert "ESPACOS_RECOLHIDOS" not in js
+    assert "const recolhido = !ESPACOS_EXPANDIDOS.has(chave);" in js
+    assert "const recolhido = !ESPACOS_EXPANDIDOS.has('geral');" in js
+
+
 def test_gerenciar_labels_tem_um_unico_gatilho_no_painel_de_filtros():
     html = (ROOT / "templates" / "projetos.html").read_text()
     js = (ROOT / "static" / "projetos.js").read_text()

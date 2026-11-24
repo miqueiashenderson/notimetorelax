@@ -74,7 +74,7 @@ let dragMoved = false;
 let searchTimer = null;
 let FILTER_PANEL_ABERTO = false;
 let ULTIMO_PROJETO_CARREGADO = null;
-const ESPACOS_RECOLHIDOS = new Set();
+const ESPACOS_EXPANDIDOS = new Set();
 let SPACE_MEMBERS = [];
 
 function $(id) { return document.getElementById(id); }
@@ -187,7 +187,7 @@ function renderVazioEspaco(spaceId, texto) {
 
 function renderEspacoSidebar(espaco, projetos) {
   const chave = String(espaco.id);
-  const recolhido = ESPACOS_RECOLHIDOS.has(chave);
+  const recolhido = !ESPACOS_EXPANDIDOS.has(chave);
   const cor = espaco.color || 'var(--dim)';
   const ativo = projetos.some(p => p.id === currentProjectId) ? ' active' : '';
   const seta = '<span class="space-caret">' + svgIcon(recolhido ? 'chevronRight' : 'chevronDown', 14) + '</span>';
@@ -209,7 +209,7 @@ function renderEspacoSidebar(espaco, projetos) {
 }
 
 function renderGeralSidebar(projetos) {
-  const recolhido = ESPACOS_RECOLHIDOS.has('geral');
+  const recolhido = !ESPACOS_EXPANDIDOS.has('geral');
   const ativo = projetos.some(p => p.id === currentProjectId) ? ' active' : '';
   const seta = '<span class="space-caret">' + svgIcon(recolhido ? 'chevronRight' : 'chevronDown', 14) + '</span>';
   let lista = renderVazioEspaco('', 'Nenhum projeto geral.');
@@ -260,10 +260,10 @@ function renderSpacesSidebar() {
 }
 
 function alternarEspacoSidebar(chave) {
-  if (ESPACOS_RECOLHIDOS.has(chave)) {
-    ESPACOS_RECOLHIDOS.delete(chave);
+  if (ESPACOS_EXPANDIDOS.has(chave)) {
+    ESPACOS_EXPANDIDOS.delete(chave);
   } else {
-    ESPACOS_RECOLHIDOS.add(chave);
+    ESPACOS_EXPANDIDOS.add(chave);
   }
   renderSpacesSidebar();
 }
