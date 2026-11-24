@@ -2632,11 +2632,26 @@ function bindEvents() {
   const btnCollapse = $('btnCollapseSidebar');
   if (btnCollapse) {
     btnCollapse.addEventListener('click', () => {
-      fecharSidebarMobile();
+      if (window.matchMedia('(max-width:768px)').matches) {
+        fecharSidebarMobile();
+      } else {
+        document.querySelector('.app-shell')?.classList.toggle('sidebar-collapsed');
+      }
     });
   }
   const backdrop = $('sidebarBackdrop');
   if (backdrop) backdrop.addEventListener('click', fecharSidebarMobile);
+  const btnSidebarBackToMenu = $('btnSidebarBackToMenu');
+  if (btnSidebarBackToMenu) btnSidebarBackToMenu.addEventListener('click', () => {
+    const nav = $('sidebarMainNav');
+    const content = $('sidebarProjectsContent');
+    const aberto = nav ? nav.hidden : false;
+    if (nav) nav.hidden = !aberto;
+    if (content) content.hidden = aberto;
+    btnSidebarBackToMenu.setAttribute('aria-expanded', aberto ? 'true' : 'false');
+    const label = btnSidebarBackToMenu.querySelector('span');
+    if (label) label.textContent = aberto ? 'Voltar para áreas e projetos' : 'Menu principal';
+  });
 
   $('btnOpenSpaceModal').addEventListener('click', openCreateSpaceModal);
   $('spaceClose').addEventListener('click', () => { $('spaceOverlay').hidden = true; });
