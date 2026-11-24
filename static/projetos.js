@@ -313,23 +313,61 @@ function renderProjectHeader() {
 
 // ─── Modal de Área ─────────────────────────────────────────────────────────
 
+let SPACE_PICKER_SELECTED = new Set();
+let SPACE_PICKER_QUERY = '';
+
+function renderSpaceMemberPicker() {
+  const list = $('spaceMemberPickerList');
+  const count = $('spaceMemberPickerCount');
+  const addMemberBtn = $('spaceMemberAddAsMember');
+  const addManagerBtn = $('spaceMemberAddAsManager');
+  if (!list || !count) return;
+  const ids = new Set(SPACE_MODAL_MEMBERS.map(m => m.member_id));
+  const q = SPACE_PICKER_QUERY.trim().toLowerCase();
+  const disponiveis = MEMBERS.filter(m => {
+    let ok = !ids.has(m.id);
+    if (ok && q) {
+      ok = (m.name || '').toLowerCase().includes(q);
+    }
+    return ok;
+  });
+  if (disponiveis.length) {
+    list.innerHTML = disponiveis.map(m => {
+      let checked = '';
+      if (SPACE_PICKER_SELECTED.has(m.id)) checked = ' checked';
+      return '<label class="member-picker-item">' +
+        '<input type="checkbox" data-space-pick="' + m.id + '"' + checked + '>' +
+        '<span>' + esc(m.name) + '</span>' +
+      '</label>';
+    }).join('');
+  } else {
+    let msg = 'Todas as pessoas já foram adicionadas.';
+    if (q) msg = 'Nenhuma pessoa encontrada para essa busca.';
+    list.innerHTML = '<div class="member-picker-empty">' + msg + '</div>';
+  }
+  count.textContent = SPACE_PICKER_SELECTED.size + ' selecionada(s)';
+  const disabled = SPACE_PICKER_SELECTED.size === 0;
+  if (addMemberBtn) addMemberBtn.disabled = disabled;
+  if (addManagerBtn) addManagerBtn.disabled = disabled;
+}
+
 function renderSpaceModalMembers() {
   const list = $('spaceMemberPendingList');
-  const select = $('spaceMemberSelect');
-  const addBtn = $('spaceMemberAdd');
-  if (!list || !select || !addBtn) return;
-  const ids = new Set(SPACE_MODAL_MEMBERS.map(m => m.member_id));
-  const disponiveis = MEMBERS.filter(m => !ids.has(m.id));
+  if (!list) return;
   if (SPACE_MODAL_MEMBERS.length) {
     list.innerHTML = SPACE_MODAL_MEMBERS.map(m => {
       const nome = m.name || (MEMBERS.find(x => x.id === m.member_id) || {}).name || 'Membro';
-      const role = m.role === 'manager' ? 'manager' : 'member';
+      let role = 'member';
+      if (m.role === 'manager') role = 'manager';
+      let selMember = ' selected';
+      let selManager = '';
+      if (role === 'manager') { selMember = ''; selManager = ' selected'; }
       return '<div class="space-member-row">' +
         '<span style="font-size:13px;">' + esc(nome) + '</span>' +
         '<span style="flex:1"></span>' +
         '<select class="input" data-space-modal-role="' + m.member_id + '" style="width:auto;min-width:120px;padding:4px 8px;font-size:12px;">' +
-          '<option value="member"' + (role === 'member' ? ' selected' : '') + '>Membro</option>' +
-          '<option value="manager"' + (role === 'manager' ? ' selected' : '') + '>Gerente</option>' +
+          '<option value="member"' + selMember + '>Membro</option>' +
+          '<option value="manager"' + selManager + '>Gerente</option>' +
         '</select>' +
         '<button type="button" class="btn btn-sm btn-danger" data-space-modal-remove="' + m.member_id + '">Remover</button>' +
       '</div>';
@@ -337,15 +375,7 @@ function renderSpaceModalMembers() {
   } else {
     list.innerHTML = '<div class="empty" style="padding:12px;">Nenhuma pessoa adicionada.</div>';
   }
-  if (disponiveis.length) {
-    select.innerHTML = disponiveis.map(m => '<option value="' + m.id + '">' + esc(m.name) + '</option>').join('');
-    select.disabled = false;
-    addBtn.disabled = false;
-  } else {
-    select.innerHTML = '<option value="">Todas as pessoas já foram adicionadas</option>';
-    select.disabled = true;
-    addBtn.disabled = true;
-  }
+  renderSpaceMemberPicker();
 }
 
 async function carregarMembrosEspacoModal(spaceId) {
@@ -360,6 +390,10 @@ async function carregarMembrosEspacoModal(spaceId) {
 function openCreateSpaceModal() {
   EDITING_SPACE_ID = null;
   SPACE_MODAL_MEMBERS = [];
+  SPACE_PICKER_SELECTED = new Set();
+  SPACE_PICKER_QUERY = '';
+  const search = $('spaceMemberPickerSearch');
+  if (search) search.value = '';
   $('spaceModalTitle').textContent = 'Nova Área';
   $('spaceName').value = '';
   $('spaceDescription').value = '';
@@ -374,6 +408,10 @@ async function openEditSpaceModal(spaceId) {
   const s = spaceById(spaceId);
   if (!s) return;
   EDITING_SPACE_ID = spaceId;
+  SPACE_PICKER_SELECTED = new Set();
+  SPACE_PICKER_QUERY = '';
+  const search = $('spaceMemberPickerSearch');
+  if (search) search.value = '';
   $('spaceModalTitle').textContent = 'Editar Área';
   $('spaceName').value = s.name || '';
   $('spaceDescription').value = s.description || '';
@@ -568,6 +606,95 @@ function sincronizarPainelFiltros() {
   }
 }
 
+function filtrosStorageKey() {
+  let pid = 'none';
+  if (currentProjectId) pid = String(currentProjectId);
+  let slug = 'ws';
+  if (WORKSPACE && WORKSPACE.slug) slug = WORKSPACE.slug;
+  return 'parahysas:filtros:' + slug + ':' + pid;
+}
+
+function salvarFiltrosLocais() {
+  if (!currentProjectId) return;
+  try {
+    localStorage.setItem(filtrosStorageKey(), JSON.stringify(FILTERS));
+  } catch (e) {}
+}
+
+function carregarFiltrosLocais() {
+  if (!currentProjectId) return;
+  try {
+    const raw = localStorage.getItem(filtrosStorageKey());
+    if (!raw) return;
+    const data = JSON.parse(raw);
+    if (!data || typeof data !== 'object') return;
+    ['search', 'assignee', 'label', 'sprint', 'priority'].forEach(k => {
+      if (typeof data[k] === 'string') FILTERS[k] = data[k];
+    });
+  } catch (e) {}
+}
+
+function sincronizarInputsFiltros() {
+  if ($('filterSearch')) $('filterSearch').value = FILTERS.search || '';
+  if ($('filterAssignee')) $('filterAssignee').value = FILTERS.assignee || '';
+  if ($('filterLabel')) $('filterLabel').value = FILTERS.label || '';
+  if ($('filterSprint')) $('filterSprint').value = FILTERS.sprint || '';
+  if ($('filterPriority')) $('filterPriority').value = FILTERS.priority || '';
+}
+
+function renderActiveFilterChips() {
+  const container = $('activeFilterChips');
+  if (!container) return;
+  const chips = [];
+  if (FILTERS.search) chips.push({ key: 'search', label: 'Busca: ' + FILTERS.search });
+  if (FILTERS.assignee) {
+    let nome = FILTERS.assignee;
+    if (FILTERS.assignee === 'none') nome = 'Sem responsável';
+    else {
+      const partes = FILTERS.assignee.split(':');
+      const tipo = partes[0];
+      const id = Number(partes[1]);
+      if (tipo === 'member') {
+        const m = MEMBERS.find(x => x.id === id);
+        if (m) nome = m.name;
+      } else if (tipo === 'team') {
+        const t = TEAMS.find(x => x.id === id);
+        if (t) nome = t.name;
+      }
+    }
+    chips.push({ key: 'assignee', label: 'Responsável: ' + nome });
+  }
+  if (FILTERS.priority) {
+    const labels = { urgente: 'Urgente', alta: 'Alta', media: 'Média', baixa: 'Baixa' };
+    chips.push({ key: 'priority', label: 'Prioridade: ' + (labels[FILTERS.priority] || FILTERS.priority) });
+  }
+  if (FILTERS.sprint) {
+    let nome = FILTERS.sprint;
+    if (FILTERS.sprint === 'none') nome = 'Sem sprint';
+    else {
+      const s = SPRINTS.find(x => String(x.id) === String(FILTERS.sprint));
+      if (s) nome = s.name;
+    }
+    chips.push({ key: 'sprint', label: 'Sprint: ' + nome });
+  }
+  if (FILTERS.label) {
+    const l = LABELS.find(x => String(x.id) === String(FILTERS.label));
+    chips.push({ key: 'label', label: 'Label: ' + (l ? l.name : FILTERS.label) });
+  }
+
+  if (!chips.length) {
+    container.hidden = true;
+    container.innerHTML = '';
+    return;
+  }
+  container.hidden = false;
+  container.innerHTML = chips.map(c =>
+    '<span class="active-filter-chip">' + esc(c.label) +
+      '<button type="button" data-clear-filter="' + esc(c.key) + '" aria-label="Remover filtro">×</button>' +
+    '</span>'
+  ).join('');
+}
+
 function atualizarFiltrosUI() {
   const total = filtrosAtivos();
   const contador = $('filterCount');
@@ -577,6 +704,18 @@ function atualizarFiltrosUI() {
     contador.hidden = total === 0;
   }
   if (limpar) limpar.hidden = total === 0;
+  renderActiveFilterChips();
+  const btnMyTasks = $('btnMyTasks');
+  if (btnMyTasks) {
+    let ativo = false;
+    if (USER && Array.isArray(MEMBERS)) {
+      const meu = MEMBERS.find(m => m.user_id === USER.id);
+      if (meu && FILTERS.assignee === 'member:' + meu.id) ativo = true;
+    }
+    btnMyTasks.classList.toggle('active', ativo);
+    btnMyTasks.setAttribute('aria-pressed', ativo ? 'true' : 'false');
+  }
+  salvarFiltrosLocais();
   sincronizarPainelFiltros();
 }
 
@@ -594,9 +733,13 @@ function limparFiltros() {
 function atualizarFiltroSalvoUI() {
   const select = $('savedFilters');
   if (!select) return;
+  const atual = select.value;
   let html = '<option value="">Filtros salvos</option>';
   html += SAVED_FILTERS.map(filtro => '<option value="' + filtro.id + '">' + esc(filtro.name) + '</option>').join('');
   select.innerHTML = html;
+  if (SAVED_FILTERS.some(f => String(f.id) === String(atual))) select.value = atual;
+  const del = $('btnDeleteSavedFilter');
+  if (del) del.hidden = !select.value;
 }
 
 async function carregarFiltrosSalvos() {
@@ -635,11 +778,10 @@ function aplicarFiltroSalvo(id) {
 }
 
 function iniciarSalvarFiltro() {
+  const wrap = $('filterSaveWrap');
   const input = $('filterName');
-  const confirmar = $('btnConfirmSaveFilter');
-  if (input && confirmar) {
-    input.hidden = false;
-    confirmar.hidden = false;
+  if (wrap) wrap.hidden = false;
+  if (input) {
     input.value = '';
     input.focus();
   }
@@ -663,8 +805,8 @@ async function salvarFiltroAtual() {
       if (existente >= 0) SAVED_FILTERS[existente] = r.data;
       else SAVED_FILTERS.push(r.data);
       atualizarFiltroSalvoUI();
-      if (input) input.hidden = true;
-      if (confirmar) confirmar.hidden = true;
+      const wrap = $('filterSaveWrap');
+      if (wrap) wrap.hidden = true;
       toast('Filtro salvo.');
     }
   }
@@ -874,10 +1016,14 @@ async function carregarProjeto() {
   if (!currentProjectId) {
     renderBoardVazio();
   } else {
+    const trocouProjeto = ULTIMO_PROJETO_CARREGADO !== currentProjectId;
+    if (trocouProjeto) {
+      carregarFiltrosLocais();
+    }
     renderProjectHeader();
     renderFilterOptions();
+    sincronizarInputsFiltros();
     atualizarFiltrosUI();
-    const trocouProjeto = ULTIMO_PROJETO_CARREGADO !== currentProjectId;
     if (VIEW === 'board' && (trocouProjeto || !BOARD)) renderBoardSkeleton();
 
     const qs = montarQueryFiltros();
@@ -901,6 +1047,7 @@ async function carregarProjeto() {
       renderGlobalTimerTasks();
 
       renderSprintsFiltro();
+      sincronizarInputsFiltros();
       atualizarFiltrosUI();
       renderVisaoAtual();
       carregarPessoasProjeto();
@@ -909,12 +1056,172 @@ async function carregarProjeto() {
   }
 }
 
+function membrosProjetoRelevantes() {
+  let lista = MEMBERS;
+  if (currentProject() && Array.isArray(SPACE_MEMBERS) && SPACE_MEMBERS.length) {
+    lista = SPACE_MEMBERS.filter(sm => sm.is_relevant !== false).map(sm => ({
+      id: sm.member_id,
+      name: sm.name,
+      color: sm.color,
+      total: sm.total,
+    }));
+  }
+  return lista;
+}
+
+function atualizarLabelsNoTaskModal() {
+  const container = $('taskLabelsPick');
+  if (!container) return;
+  let selecionadas = new Set(Array.from(document.querySelectorAll('.label-check:checked')).map(el => Number(el.value)));
+  if (selecionadas.size === 0 && TASK_EDIT && Array.isArray(TASK_EDIT.labels)) {
+    selecionadas = new Set(TASK_EDIT.labels.map(l => l.id));
+  }
+  let html = '<span style="font-size:12px;color:var(--dim);">Nenhuma label no workspace.</span>';
+  if (Array.isArray(LABELS) && LABELS.length) {
+    html = LABELS.map(l => {
+      let marcado = '';
+      if (selecionadas.has(l.id)) marcado = ' checked';
+      return '<label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:' + esc(l.color) + ';cursor:pointer;">' +
+        '<input type="checkbox" class="label-check" value="' + l.id + '"' + marcado + '> ' +
+        esc(l.name) + '</label>';
+    }).join(' ');
+  }
+  container.innerHTML = html;
+}
+
+async function carregarLabelsWorkspace() {
+  const r = await api(base() + '/labels');
+  if (r.ok && Array.isArray(r.data)) {
+    LABELS = r.data;
+    renderFilterOptions();
+    atualizarLabelsNoTaskModal();
+  }
+  return r;
+}
+
+function renderLabelsModal() {
+  const list = $('labelsList');
+  const form = $('labelsAdminForm');
+  const hint = $('labelsAdminHint');
+  if (!list) return;
+  if (form) form.hidden = !IS_ADMIN;
+  if (hint) hint.hidden = !!IS_ADMIN;
+
+  if (!Array.isArray(LABELS) || !LABELS.length) {
+    list.innerHTML = '<div class="member-picker-empty">Nenhuma label cadastrada ainda.</div>';
+  } else {
+    list.innerHTML = LABELS.map(l => {
+      const cor = esc(l.color || '#3ddbd9');
+      const nome = esc(l.name || '');
+      let acoes = '';
+      if (IS_ADMIN) {
+        acoes = '<div style="display:flex;gap:6px;align-items:center;">' +
+          '<input type="color" value="' + cor + '" data-label-color="' + l.id + '" title="Cor da label" style="width:34px;height:30px;padding:0;border:none;background:transparent;cursor:pointer;">' +
+          '<button type="button" class="btn btn-sm" data-label-save="' + l.id + '">Salvar</button>' +
+          '<button type="button" class="btn btn-sm btn-danger" data-label-del="' + l.id + '">Apagar</button>' +
+        '</div>';
+      }
+      return '<div class="space-member-row" style="gap:10px;">' +
+        '<span class="chip chip-label" style="color:' + cor + ';border-color:' + cor + ';">' + nome + '</span>' +
+        '<span style="flex:1"></span>' +
+        (IS_ADMIN
+          ? '<input class="input" value="' + nome + '" maxlength="40" data-label-name="' + l.id + '" style="max-width:220px;">'
+          : '') +
+        acoes +
+      '</div>';
+    }).join('');
+  }
+}
+
+function abrirLabelsModal() {
+  const overlay = $('labelsOverlay');
+  if (!overlay) return;
+  renderLabelsModal();
+  overlay.hidden = false;
+  const nome = $('labelFormName');
+  if (nome && IS_ADMIN) nome.focus();
+}
+
+function fecharLabelsModal() {
+  const overlay = $('labelsOverlay');
+  if (overlay) overlay.hidden = true;
+}
+
+async function criarLabelWorkspace() {
+  if (!IS_ADMIN) return;
+  const nameInput = $('labelFormName');
+  const colorInput = $('labelFormColor');
+  const btn = $('labelFormSubmit');
+  if (!nameInput || !colorInput || !btn) return;
+  const name = nameInput.value.trim();
+  const color = colorInput.value || '#3ddbd9';
+  if (!name) {
+    toast('Informe o nome da label.', true);
+    nameInput.focus();
+    return;
+  }
+  btn.disabled = true;
+  const r = await api(base() + '/labels', {
+    method: 'POST', headers: JSONHDR,
+    body: JSON.stringify({ name, color }),
+  });
+  btn.disabled = false;
+  if (!r.ok) {
+    toast((r.data && r.data.erro) || 'Não foi possível criar a label.', true);
+    return;
+  }
+  nameInput.value = '';
+  await carregarLabelsWorkspace();
+  renderLabelsModal();
+  toast('Label criada.');
+}
+
+async function salvarLabelWorkspace(labelId) {
+  if (!IS_ADMIN) return;
+  const nameInput = document.querySelector('[data-label-name="' + labelId + '"]');
+  const colorInput = document.querySelector('[data-label-color="' + labelId + '"]');
+  if (!nameInput || !colorInput) return;
+  const name = nameInput.value.trim();
+  const color = colorInput.value || '#3ddbd9';
+  if (!name) {
+    toast('Nome da label é obrigatório.', true);
+    return;
+  }
+  const r = await api(base() + '/labels/' + labelId, {
+    method: 'PATCH', headers: JSONHDR,
+    body: JSON.stringify({ name, color }),
+  });
+  if (!r.ok) {
+    toast((r.data && r.data.erro) || 'Não foi possível atualizar a label.', true);
+    return;
+  }
+  await carregarLabelsWorkspace();
+  renderLabelsModal();
+  toast('Label atualizada.');
+}
+
+async function apagarLabelWorkspace(labelId) {
+  if (!IS_ADMIN) return;
+  const label = LABELS.find(l => l.id === labelId);
+  const nome = label ? label.name : 'esta label';
+  if (!confirm('Apagar a label "' + nome + '"? Ela será removida das tarefas.')) return;
+  const r = await api(base() + '/labels/' + labelId, { method: 'DELETE' });
+  if (!r.ok) {
+    toast((r.data && r.data.erro) || 'Não foi possível apagar a label.', true);
+    return;
+  }
+  await carregarLabelsWorkspace();
+  renderLabelsModal();
+  toast('Label apagada.');
+}
+
 function renderFilterOptions() {
   const assignee = $('filterAssignee');
   const atual = assignee.value;
-  let html = '<option value="">Responsável (Todos)</option><option value="none">Sem responsável</option>';
+  const pessoas = membrosProjetoRelevantes();
+  let html = '<option value="">Todos</option><option value="none">Sem responsável</option>';
   html += '<optgroup label="Pessoas">';
-  html += MEMBERS.map(m => '<option value="member:' + m.id + '">' + esc(m.name) + '</option>').join('');
+  html += pessoas.map(m => '<option value="member:' + m.id + '">' + esc(m.name) + '</option>').join('');
   html += '</optgroup><optgroup label="Equipes">';
   html += TEAMS.map(t => '<option value="team:' + t.id + '">' + esc(t.name) + '</option>').join('');
   html += '</optgroup>';
@@ -923,7 +1230,7 @@ function renderFilterOptions() {
 
   const label = $('filterLabel');
   const labelAtual = label.value;
-  label.innerHTML = '<option value="">Label (Todas)</option>' +
+  label.innerHTML = '<option value="">Todas</option>' +
     LABELS.map(l => '<option value="' + l.id + '">' + esc(l.name) + '</option>').join('');
   label.value = labelAtual;
   atualizarFiltrosUI();
@@ -932,7 +1239,7 @@ function renderFilterOptions() {
 function renderSprintsFiltro() {
   const sprintSel = $('filterSprint');
   const atual = sprintSel.value;
-  let html = '<option value="">Sprint (Todas)</option><option value="none">Sem sprint</option>';
+  let html = '<option value="">Todas</option><option value="none">Sem sprint</option>';
   html += SPRINTS.map(s => '<option value="' + s.id + '">' + esc(s.name) + ' (' + SPRINT_LABEL[s.status] + ')</option>').join('');
   sprintSel.innerHTML = html;
   sprintSel.value = atual;
@@ -1610,13 +1917,24 @@ function renderTaskModal() {
     clearInterval(TIMER_INTERVAL);
     TIMER_INTERVAL = null;
   }
-  const tipo = t.assignee_team_id ? 'team' : (t.assignee_member_id ? 'member' : 'none');
-  const membrosOpt = MEMBERS.map(m => {
+  let tipo = 'none';
+  if (t.assignee_team_id) tipo = 'team';
+  else if (t.assignee_member_id) tipo = 'member';
+  const pessoas = membrosProjetoRelevantes();
+  const pessoasIds = new Set(pessoas.map(m => m.id));
+  if (t.assignee_member_id && !pessoasIds.has(t.assignee_member_id)) {
+    const atual = MEMBERS.find(m => m.id === t.assignee_member_id);
+    if (atual) pessoas.push({ id: atual.id, name: atual.name, color: atual.color, total: atual.total });
+    else if (t.assignee && t.assignee.name) pessoas.push({ id: t.assignee_member_id, name: t.assignee.name });
+  }
+  const membrosOpt = pessoas.map(m => {
     let dispInfo = '';
     if (m.total != null) {
       dispInfo = ' (' + m.total + 'h livres/sem)';
     }
-    return '<option value="' + m.id + '"' + (m.id === t.assignee_member_id ? ' selected' : '') + '>' + esc(m.name) + dispInfo + '</option>';
+    let selected = '';
+    if (m.id === t.assignee_member_id) selected = ' selected';
+    return '<option value="' + m.id + '"' + selected + '>' + esc(m.name) + dispInfo + '</option>';
   }).join('');
   const timesOpt = TEAMS.map(time =>
     '<option value="' + time.id + '"' + (time.id === t.assignee_team_id ? ' selected' : '') + '>' + esc(time.name) + '</option>'
@@ -1764,13 +2082,15 @@ function renderTaskModal() {
         '<label class="field" style="grid-column:1/-1;">Prazo final (Data de término)<input id="tDue" type="date" value="' + esc(t.due_date || '') + '"></label>' +
       '</div>' +
       '<label class="field">Tarefa pai<select id="tParent"><option value="">Nenhuma (tarefa principal)</option>' + parentOptions + '</select></label>' +
-      '<label class="field">Labels<div style="display:flex;gap:10px;flex-wrap:wrap;padding:4px 0;">' + labelsPick + '</div></label>' +
+      '<div class="field"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;"><span>Labels</span><button type="button" class="btn btn-sm btn-ghost" id="btnTaskManageLabels">Gerenciar labels</button></div><div id="taskLabelsPick" style="display:flex;gap:10px;flex-wrap:wrap;padding:4px 0;">' + labelsPick + '</div></div>' +
     '</div>' + extras;
 
   $('tAssigneeType').addEventListener('change', e => {
     $('wrapMember').hidden = e.target.value !== 'member';
     $('wrapTeam').hidden = e.target.value !== 'team';
   });
+  const btnTaskManageLabels = $('btnTaskManageLabels');
+  if (btnTaskManageLabels) btnTaskManageLabels.addEventListener('click', abrirLabelsModal);
 
   if (!t.isNew) {
     const body = $('taskBody');
@@ -2031,68 +2351,9 @@ async function abrirGerenciarEquipe() {
   const r = await api(base() + '/projects/' + p.id + '/members');
   SPACE_MEMBERS = r.ok && Array.isArray(r.data) ? r.data : [];
   renderSpaceMembersModal();
-  await carregarOpcoesAreaNoModal();
 }
 
-async function carregarOpcoesAreaNoModal() {
-  const select = $('selectNewSpaceMember');
-  const botao = $('btnAddSpaceMember');
-  const espaco = espacoDoProjetoAtual();
-  if (!select || !botao) return;
-  if (!espaco) {
-    select.innerHTML = '<option value="">Projeto sem área</option>';
-    select.disabled = true;
-    botao.disabled = true;
-    return;
-  }
-  const r = await api(base() + '/spaces/' + espaco.id + '/members');
-  const membrosArea = r.ok && Array.isArray(r.data) ? r.data : [];
-  const ids = new Set(membrosArea.map(m => m.member_id));
-  const disponiveis = MEMBERS.filter(m => !ids.has(m.id));
-  if (disponiveis.length) {
-    select.innerHTML = disponiveis.map(m => '<option value="' + m.id + '">' + esc(m.name) + '</option>').join('');
-    select.disabled = false;
-    botao.disabled = false;
-  } else {
-    select.innerHTML = '<option value="">Todas as pessoas já estão na área</option>';
-    select.disabled = true;
-    botao.disabled = true;
-  }
-}
 
-async function adicionarMembroAreaNoProjeto() {
-  const espaco = espacoDoProjetoAtual();
-  const p = currentProject();
-  const select = $('selectNewSpaceMember');
-  if (!espaco || !p || !select) return;
-  const ids = Array.from(select.selectedOptions || []).map(o => Number(o.value)).filter(Number.isFinite);
-  if (!ids.length) return;
-  const roleSelect = $('selectNewSpaceMemberRole');
-  const role = roleSelect && roleSelect.value === 'manager' ? 'manager' : 'member';
-  let ok = 0;
-  let erro = null;
-  for (const memberId of ids) {
-    const r = await api(base() + '/spaces/' + espaco.id + '/members', {
-      method: 'POST', headers: JSONHDR,
-      body: JSON.stringify({ member_id: memberId, role }),
-    });
-    if (r.ok) ok += 1;
-    else erro = (r.data && r.data.erro) || erro;
-  }
-  if (ok === 0) {
-    toast(erro || 'Falha ao adicionar pessoas à área.', true);
-    return;
-  }
-  await api(base() + '/projects/' + p.id + '/members'); // garante sync/ensure
-  const recarregado = await api(base() + '/projects/' + p.id + '/members');
-  SPACE_MEMBERS = recarregado.ok && Array.isArray(recarregado.data) ? recarregado.data : SPACE_MEMBERS;
-  renderSpaceMembersModal();
-  carregarPessoasProjeto();
-  await carregarOpcoesAreaNoModal();
-  if (roleSelect) roleSelect.value = 'member';
-  if (erro) toast(ok + ' pessoa(s) adicionada(s), mas houve falhas em algumas.', true);
-  else toast(ok === 1 ? 'Pessoa adicionada à área e ao projeto.' : ok + ' pessoas adicionadas à área e ao projeto.');
-}
 
 async function alternarRelevanciaMembroProjeto(memberId, isRelevant) {
   const p = currentProject();
@@ -2379,21 +2640,42 @@ function bindEvents() {
   $('spaceCancel').addEventListener('click', () => { $('spaceOverlay').hidden = true; });
   $('spaceSave').addEventListener('click', salvarEspaco);
   $('spaceDelete').addEventListener('click', apagarEspaco);
-  const spaceMemberAdd = $('spaceMemberAdd');
-  if (spaceMemberAdd) spaceMemberAdd.addEventListener('click', () => {
-    const select = $('spaceMemberSelect');
-    const roleSel = $('spaceMemberRole');
-    if (!select) return;
-    const ids = Array.from(select.selectedOptions || []).map(o => Number(o.value)).filter(Number.isFinite);
+  function adicionarSelecionadosAreaModal(role) {
+    const ids = Array.from(SPACE_PICKER_SELECTED);
     if (!ids.length) return;
-    const role = roleSel && roleSel.value === 'manager' ? 'manager' : 'member';
+    let papel = 'member';
+    if (role === 'manager') papel = 'manager';
     ids.forEach(memberId => {
-      if (SPACE_MODAL_MEMBERS.some(m => m.member_id === memberId)) return;
-      const m = MEMBERS.find(x => x.id === memberId);
-      SPACE_MODAL_MEMBERS.push({ member_id: memberId, name: m ? m.name : 'Membro', role });
+      if (!SPACE_MODAL_MEMBERS.some(m => m.member_id === memberId)) {
+        const m = MEMBERS.find(x => x.id === memberId);
+        let nome = 'Membro';
+        if (m && m.name) nome = m.name;
+        SPACE_MODAL_MEMBERS.push({ member_id: memberId, name: nome, role: papel });
+      }
     });
+    SPACE_PICKER_SELECTED = new Set();
     renderSpaceModalMembers();
+  }
+  const spaceMemberAddAsMember = $('spaceMemberAddAsMember');
+  if (spaceMemberAddAsMember) spaceMemberAddAsMember.addEventListener('click', () => adicionarSelecionadosAreaModal('member'));
+  const spaceMemberAddAsManager = $('spaceMemberAddAsManager');
+  if (spaceMemberAddAsManager) spaceMemberAddAsManager.addEventListener('click', () => adicionarSelecionadosAreaModal('manager'));
+  const spaceMemberPickerSearch = $('spaceMemberPickerSearch');
+  if (spaceMemberPickerSearch) spaceMemberPickerSearch.addEventListener('input', e => {
+    SPACE_PICKER_QUERY = e.target.value || '';
+    renderSpaceMemberPicker();
   });
+  const spaceMemberPickerList = $('spaceMemberPickerList');
+  if (spaceMemberPickerList) spaceMemberPickerList.addEventListener('change', e => {
+    const cb = e.target.closest('[data-space-pick]');
+    if (cb) {
+      const id = Number(cb.dataset.spacePick);
+      if (cb.checked) SPACE_PICKER_SELECTED.add(id);
+      else SPACE_PICKER_SELECTED.delete(id);
+      renderSpaceMemberPicker();
+    }
+  });
+
   const spaceMemberPendingList = $('spaceMemberPendingList');
   if (spaceMemberPendingList) {
     spaceMemberPendingList.addEventListener('click', e => {
@@ -2471,14 +2753,47 @@ function bindEvents() {
   if (btnGerenciarEquipe) btnGerenciarEquipe.addEventListener('click', abrirGerenciarEquipe);
   $('spaceMembersClose').addEventListener('click', () => { $('spaceMembersOverlay').hidden = true; });
   $('spaceMembersDone').addEventListener('click', () => { $('spaceMembersOverlay').hidden = true; });
-  const btnAddSpaceMember = $('btnAddSpaceMember');
-  if (btnAddSpaceMember) btnAddSpaceMember.addEventListener('click', adicionarMembroAreaNoProjeto);
+
   $('spaceMembersList').addEventListener('change', e => {
     const rel = e.target.closest('[data-relevant-member]');
     if (rel) alternarRelevanciaMembroProjeto(Number(rel.dataset.relevantMember), rel.checked);
   });
   $('spaceMembersOverlay').addEventListener('click', e => {
     if (e.target === $('spaceMembersOverlay')) $('spaceMembersOverlay').hidden = true;
+  });
+
+  const btnManageLabels = $('btnManageLabels');
+  if (btnManageLabels) btnManageLabels.addEventListener('click', abrirLabelsModal);
+  const btnManageLabelsFromFilter = $('btnManageLabelsFromFilter');
+  if (btnManageLabelsFromFilter) btnManageLabelsFromFilter.addEventListener('click', abrirLabelsModal);
+  const labelsClose = $('labelsClose');
+  if (labelsClose) labelsClose.addEventListener('click', fecharLabelsModal);
+  const labelsDone = $('labelsDone');
+  if (labelsDone) labelsDone.addEventListener('click', fecharLabelsModal);
+  const labelsOverlay = $('labelsOverlay');
+  if (labelsOverlay) labelsOverlay.addEventListener('click', e => {
+    if (e.target === labelsOverlay) fecharLabelsModal();
+  });
+  const labelFormSubmit = $('labelFormSubmit');
+  if (labelFormSubmit) labelFormSubmit.addEventListener('click', criarLabelWorkspace);
+  const labelFormName = $('labelFormName');
+  if (labelFormName) labelFormName.addEventListener('keydown', e => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      criarLabelWorkspace();
+    }
+  });
+  const labelsList = $('labelsList');
+  if (labelsList) labelsList.addEventListener('click', e => {
+    const saveBtn = e.target.closest('[data-label-save]');
+    if (saveBtn) {
+      salvarLabelWorkspace(Number(saveBtn.dataset.labelSave));
+      return;
+    }
+    const delBtn = e.target.closest('[data-label-del]');
+    if (delBtn) {
+      apagarLabelWorkspace(Number(delBtn.dataset.labelDel));
+    }
   });
 
   $('btnTopNewTask').addEventListener('click', novaTarefaPrimeiraColuna);
@@ -2495,12 +2810,61 @@ function bindEvents() {
     atualizarFiltrosUI();
   });
   $('filterClear').addEventListener('click', limparFiltros);
+  const btnMyTasks = $('btnMyTasks');
+  if (btnMyTasks) btnMyTasks.addEventListener('click', () => {
+    const meuId = (USER && Array.isArray(MEMBERS)) ? (MEMBERS.find(m => m.user_id === USER.id) || {}).id : null;
+    if (!meuId) {
+      toast('Seu usuário não está vinculado a um membro neste workspace.', true);
+      return;
+    }
+    const valor = 'member:' + meuId;
+    if (FILTERS.assignee === valor) FILTERS.assignee = '';
+    else FILTERS.assignee = valor;
+    if ($('filterAssignee')) $('filterAssignee').value = FILTERS.assignee;
+    atualizarFiltrosUI();
+    carregarProjeto();
+  });
+  const activeFilterChips = $('activeFilterChips');
+  if (activeFilterChips) activeFilterChips.addEventListener('click', e => {
+    const btn = e.target.closest('[data-clear-filter]');
+    if (!btn) return;
+    const key = btn.dataset.clearFilter;
+    if (Object.prototype.hasOwnProperty.call(FILTERS, key)) FILTERS[key] = '';
+    if (key === 'search' && $('filterSearch')) $('filterSearch').value = '';
+    if (key === 'assignee' && $('filterAssignee')) $('filterAssignee').value = '';
+    if (key === 'label' && $('filterLabel')) $('filterLabel').value = '';
+    if (key === 'sprint' && $('filterSprint')) $('filterSprint').value = '';
+    if (key === 'priority' && $('filterPriority')) $('filterPriority').value = '';
+    atualizarFiltrosUI();
+    carregarProjeto();
+  });
   const savedFilters = $('savedFilters');
   if (savedFilters) {
     savedFilters.addEventListener('change', e => {
+      const del = $('btnDeleteSavedFilter');
+      if (del) del.hidden = !e.target.value;
       if (e.target.value) aplicarFiltroSalvo(e.target.value);
     });
   }
+  const btnDeleteSavedFilter = $('btnDeleteSavedFilter');
+  if (btnDeleteSavedFilter) btnDeleteSavedFilter.addEventListener('click', async () => {
+    const select = $('savedFilters');
+    if (!select || !select.value) return;
+    const id = select.value;
+    const filtro = SAVED_FILTERS.find(f => String(f.id) === String(id));
+    const nome = filtro ? filtro.name : 'este filtro';
+    if (!confirm('Excluir o filtro salvo "' + nome + '"?')) return;
+    const r = await api(base() + '/filters/' + id, { method: 'DELETE' });
+    if (!r.ok) {
+      toast((r.data && r.data.erro) || 'Falha ao excluir filtro.', true);
+      return;
+    }
+    SAVED_FILTERS = SAVED_FILTERS.filter(f => String(f.id) !== String(id));
+    atualizarFiltroSalvoUI();
+    select.value = '';
+    btnDeleteSavedFilter.hidden = true;
+    toast('Filtro salvo excluído.');
+  });
   const saveFilter = $('btnSaveFilter');
   if (saveFilter) saveFilter.addEventListener('click', iniciarSalvarFiltro);
   const confirmSaveFilter = $('btnConfirmSaveFilter');
@@ -2510,8 +2874,8 @@ function bindEvents() {
     filterName.addEventListener('keydown', e => {
       if (e.key === 'Enter') salvarFiltroAtual();
       if (e.key === 'Escape') {
-        filterName.hidden = true;
-        if (confirmSaveFilter) confirmSaveFilter.hidden = true;
+        const wrap = $('filterSaveWrap');
+        if (wrap) wrap.hidden = true;
       }
     });
   }

@@ -137,19 +137,26 @@
     padding:9px 20px;border-bottom:1px solid var(--line-subtle);background:var(--surface);
     display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:none;
   }
-  .toolbar select, .toolbar input, .filter-panel select{
+  .toolbar select, .toolbar input, .filter-panel select, .filter-panel input{
     background:var(--surface-2);color:var(--fg);border:1px solid var(--line);
     border-radius:6px;padding:6px 9px;font:12px var(--sans);outline:none;
   }
-  .toolbar select:focus, .toolbar input:focus, .filter-panel select:focus{border-color:var(--cyan);}
+  .toolbar select:focus, .toolbar input:focus, .filter-panel select:focus, .filter-panel input:focus{border-color:var(--cyan);}
   .spacer{flex:1;}
   .filter-panel{
     padding:0 20px 10px;border-bottom:1px solid var(--line-subtle);background:var(--surface);
-    display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:none;
+    display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;flex:none;
   }
   .filter-panel[hidden]{display:none;}
+  .filter-field{display:flex;flex-direction:column;gap:4px;font:11px var(--mono);color:var(--dim);text-transform:uppercase;letter-spacing:.04em;}
+  .filter-field select,.filter-field input{font-family:var(--sans);text-transform:none;letter-spacing:normal;}
   .filter-count{font:700 12px var(--mono);color:var(--cyan);margin-left:2px;}
   .toolbar-hint{font:12px var(--mono);color:var(--dim);white-space:nowrap;}
+  .active-filter-chips{padding:0 20px 10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:var(--surface);border-bottom:1px solid var(--line-subtle);flex:none;}
+  .active-filter-chips[hidden]{display:none;}
+  .active-filter-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid var(--line);border-radius:999px;background:var(--surface-2);font:12px var(--sans);color:var(--fg);}
+  .active-filter-chip button{border:0;background:transparent;color:var(--dim);cursor:pointer;padding:0;line-height:1;font-size:14px;}
+  .active-filter-chip button:hover{color:var(--fg);}
   .notification-trigger{position:relative;}
   .notification-trigger #notificationCount{display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;border-radius:10px;background:var(--red);color:#fff;font:700 11px var(--mono);}
   .notification-panel{position:fixed;top:72px;right:24px;width:min(380px,calc(100vw - 32px));max-height:70vh;overflow:auto;background:var(--surface);border:1px solid var(--line);border-radius:8px;box-shadow:0 12px 40px rgba(0,0,0,.35);z-index:60;}
@@ -236,6 +243,7 @@
   .btn-sm{padding:5px 9px;font-size:12px;min-height:40px;}
   .btn-ghost{background:transparent;border-color:transparent;color:var(--dim);}
   .btn-ghost:hover{color:var(--fg);border-color:var(--line);}
+  .btn.active,.btn[aria-pressed="true"]{color:var(--cyan);border-color:var(--cyan);background:rgba(61,219,217,.08);}
   .icon-btn{background:none;border:none;color:var(--dim);cursor:pointer;padding:3px 6px;border-radius:4px;display:inline-flex;align-items:center;justify-content:center;min-width:40px;min-height:40px;}
   .icon-btn:hover{background:var(--surface-3);color:var(--fg);}
 
@@ -359,6 +367,15 @@
 
   /* Pessoas da Área/Projeto Modal */
   .space-member-row{display:flex;align-items:center;gap:10px;padding:8px 10px;background:var(--surface-2);border:1px solid var(--line);border-radius:6px;}
+  .member-picker{display:flex;flex-direction:column;gap:8px;}
+  .member-picker-search{width:100%;}
+  .member-picker-list{display:flex;flex-direction:column;gap:4px;max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:6px;padding:6px;background:var(--bg-2);}
+  .member-picker-item{display:flex;align-items:center;gap:8px;padding:7px 8px;border-radius:5px;cursor:pointer;font-size:13px;}
+  .member-picker-item:hover{background:var(--surface-2);}
+  .member-picker-item input{margin:0;}
+  .member-picker-empty{padding:14px;text-align:center;font-size:12px;color:var(--dim);}
+  .member-picker-footer{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
+  .member-picker-count{font-size:12px;color:var(--dim);margin-right:auto;}
 
   /* Checklist e Links no Modal */
   .checklist-item{display:flex;align-items:center;gap:8px;padding:4px 0;}
@@ -536,6 +553,9 @@
     <!-- Toolbar de Filtros -->
     <div class="toolbar" id="toolbar">
       <input id="filterSearch" placeholder="Buscar tarefas..." title="Buscar tarefas ( / )" aria-label="Buscar tarefas" style="min-width:0;flex:1 1 180px;">
+      {% if user %}
+      <button class="btn btn-sm btn-ghost" id="btnMyTasks" type="button" title="Mostrar apenas tarefas atribuídas a você">Minhas tarefas</button>
+      {% endif %}
       <button class="btn btn-sm" id="btnToggleFilters" aria-expanded="false" aria-controls="filterPanel" title="Mostrar filtros">
         Filtros<span class="filter-count" id="filterCount" hidden></span>
       </button>
@@ -544,27 +564,41 @@
       <select id="savedFilters" aria-label="Filtros salvos" title="Aplicar filtro salvo">
         <option value="">Filtros salvos</option>
       </select>
+      <button class="btn btn-sm btn-ghost" id="btnDeleteSavedFilter" type="button" hidden title="Excluir filtro salvo selecionado">Excluir filtro</button>
       <button class="btn btn-sm btn-ghost" id="btnSaveFilter" title="Salvar os filtros atuais">Salvar filtro</button>
+      <button class="btn btn-sm btn-ghost" id="btnManageLabels" type="button" title="Gerenciar labels do workspace">Gerenciar labels</button>
       {% endif %}
       <span class="toolbar-hint" title="Atalhos de teclado">N nova · / busca · Esc fecha</span>
       <span class="spacer"></span>
     </div>
     <div class="filter-panel" id="filterPanel" hidden>
-      <select id="filterAssignee" aria-label="Filtrar por responsável"><option value="">Responsável (Todos)</option></select>
-      <select id="filterPriority" aria-label="Filtrar por prioridade">
-        <option value="">Prioridade (Todas)</option>
-        <option value="urgente">Urgente</option>
-        <option value="alta">Alta</option>
-        <option value="media">Média</option>
-        <option value="baixa">Baixa</option>
-      </select>
-      <select id="filterSprint" aria-label="Filtrar por sprint"><option value="">Sprint (Todas)</option><option value="none">Sem sprint</option></select>
-      <select id="filterLabel" aria-label="Filtrar por label"><option value="">Label (Todas)</option></select>
+      <label class="filter-field"><span>Responsável</span><select id="filterAssignee" aria-label="Filtrar por responsável"><option value="">Todos</option></select></label>
+      <label class="filter-field"><span>Prioridade</span>
+        <select id="filterPriority" aria-label="Filtrar por prioridade">
+          <option value="">Todas</option>
+          <option value="urgente">Urgente</option>
+          <option value="alta">Alta</option>
+          <option value="media">Média</option>
+          <option value="baixa">Baixa</option>
+        </select>
+      </label>
+      <label class="filter-field"><span>Sprint</span><select id="filterSprint" aria-label="Filtrar por sprint"><option value="">Todas</option><option value="none">Sem sprint</option></select></label>
+      <label class="filter-field"><span>Label</span>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <select id="filterLabel" aria-label="Filtrar por label"><option value="">Todas</option></select>
+          <button class="btn btn-sm btn-ghost" id="btnManageLabelsFromFilter" type="button" title="Gerenciar labels">Gerenciar</button>
+        </div>
+      </label>
       {% if user %}
-      <input id="filterName" placeholder="Nome do filtro" aria-label="Nome do filtro" hidden maxlength="80">
-      <button class="btn btn-sm" id="btnConfirmSaveFilter" hidden>Confirmar</button>
+      <div class="filter-field" id="filterSaveWrap" hidden><span>Salvar filtro atual</span>
+        <div style="display:flex;gap:6px;align-items:center;">
+          <input id="filterName" placeholder="Nome do filtro" aria-label="Nome do filtro" maxlength="80" style="min-width:160px;">
+          <button class="btn btn-sm" id="btnConfirmSaveFilter">Confirmar</button>
+        </div>
+      </div>
       {% endif %}
     </div>
+    <div id="activeFilterChips" class="active-filter-chips" hidden></div>
 
     <!-- Conteúdo da Visão -->
     <div class="content-area">
@@ -744,15 +778,13 @@
 
       <div style="margin-top:12px;background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:10px;">
         <div style="font:700 12px var(--mono);color:var(--dim);margin-bottom:8px;">PESSOAS DA ÁREA</div>
-        <div style="display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;margin-bottom:8px;">
-          <select id="spaceMemberSelect" multiple size="4" style="flex:1;min-width:220px;min-height:96px;"></select>
-          <div style="display:flex;flex-direction:column;gap:8px;min-width:140px;">
-            <select id="spaceMemberRole" style="min-width:140px;">
-              <option value="member">Membro</option>
-              <option value="manager">Gerente</option>
-            </select>
-            <button type="button" class="btn btn-primary btn-sm" id="spaceMemberAdd">Adicionar selecionados</button>
-            <span style="font-size:11px;color:var(--dim);">Ctrl/Cmd para selecionar vários</span>
+        <div class="member-picker" id="spaceMemberPicker">
+          <input id="spaceMemberPickerSearch" class="input member-picker-search" placeholder="Buscar pessoa pelo nome..." aria-label="Buscar pessoa">
+          <div id="spaceMemberPickerList" class="member-picker-list"></div>
+          <div class="member-picker-footer">
+            <span class="member-picker-count" id="spaceMemberPickerCount">0 selecionada(s)</span>
+            <button type="button" class="btn btn-sm" id="spaceMemberAddAsMember">Adicionar como Membros</button>
+            <button type="button" class="btn btn-primary btn-sm" id="spaceMemberAddAsManager">Adicionar como Gerentes</button>
           </div>
         </div>
         <div id="spaceMemberPendingList" style="display:flex;flex-direction:column;gap:6px;"></div>
@@ -782,25 +814,39 @@
       </div>
       <div style="font:700 12px var(--mono);color:var(--dim);margin:6px 0;">PESSOAS DO PROJETO</div>
       <div id="spaceMembersList" style="display:flex;flex-direction:column;gap:6px;"></div>
-
-      <div style="background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:10px;margin-top:12px;">
-        <div style="font:700 12px var(--mono);color:var(--dim);margin-bottom:8px;">ADICIONAR PESSOA À ÁREA</div>
-        <div style="display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;">
-          <select id="selectNewSpaceMember" multiple size="4" style="flex:1;min-width:220px;min-height:96px;"></select>
-          <div style="display:flex;flex-direction:column;gap:8px;min-width:140px;">
-            <select id="selectNewSpaceMemberRole" style="min-width:140px;">
-              <option value="member">Membro</option>
-              <option value="manager">Gerente</option>
-            </select>
-            <button class="btn btn-primary btn-sm" id="btnAddSpaceMember">Adicionar selecionados</button>
-            <span style="font-size:11px;color:var(--dim);">Ctrl/Cmd para selecionar vários</span>
-          </div>
-        </div>
-      </div>
     </div>
     <div class="modal-actions">
       <span style="flex:1"></span>
       <button class="btn" id="spaceMembersDone">Concluído</button>
+    </div>
+  </div>
+</div>
+
+<!-- Modal de Labels -->
+<div class="overlay" id="labelsOverlay" hidden>
+  <div class="modal" style="width:min(560px,100%);" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <h2>Labels do workspace</h2>
+      <button class="icon-btn" id="labelsClose" aria-label="Fechar">
+        <svg class="svg-icon" width="14" height="14" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <div style="background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:10px;margin-bottom:10px;font-size:12px;color:var(--dim);">
+        Labels são etiquetas do workspace para classificar tarefas. Elas aparecem nos cards, no filtro e no modal de tarefa.
+      </div>
+      <div id="labelsAdminForm" style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-bottom:12px;">
+        <label class="field" style="flex:1;min-width:180px;margin:0;">Nome<input id="labelFormName" maxlength="40" placeholder="Ex.: Urgente"></label>
+        <label class="field" style="width:120px;margin:0;">Cor<input id="labelFormColor" type="color" value="#3ddbd9"></label>
+        <button class="btn btn-primary btn-sm" id="labelFormSubmit" type="button">Criar label</button>
+      </div>
+      <div id="labelsAdminHint" class="dim" style="font-size:12px;margin-bottom:10px;" hidden>Apenas administradores podem criar, editar ou apagar labels.</div>
+      <div style="font:700 12px var(--mono);color:var(--dim);margin:6px 0;">LABELS CADASTRADAS</div>
+      <div id="labelsList" style="display:flex;flex-direction:column;gap:8px;"></div>
+    </div>
+    <div class="modal-actions">
+      <span style="flex:1"></span>
+      <button class="btn" id="labelsDone" type="button">Concluído</button>
     </div>
   </div>
 </div>
