@@ -254,6 +254,44 @@ a:hover { text-decoration: underline; }
 .project-bullet { width: 6px; height: 6px; border-radius: 50%; }
 .project-stat { font-family: var(--mono); font-size: 10.5px; color: var(--dim); margin-left: 2px; }
 
+/* ─── Gráficos do Início (SVG/CSS puro) ──────────────────────────────────── */
+.overview-grid { display: grid; grid-template-columns: minmax(0, 320px) 1fr; gap: 12px; align-items: stretch; }
+@media (max-width: 1100px) { .overview-grid { grid-template-columns: 1fr; } }
+.chart-card { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-width: 0; }
+.chart-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.chart-head h3 { margin: 0; font: 600 11.5px var(--mono); color: var(--dim); text-transform: uppercase; letter-spacing: .05em; }
+.donut-layout { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.donut-wrap { position: relative; width: 120px; height: 120px; flex: none; }
+.donut { width: 120px; height: 120px; transform: rotate(-90deg); }
+.donut circle { fill: none; stroke-width: 11; }
+.donut-track { stroke: var(--surface-3); }
+.donut-arc { stroke: var(--green); stroke-linecap: round; }
+.donut-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.donut-center strong { font-size: 24px; font-weight: 700; line-height: 1; }
+.donut-center span { font-size: 10.5px; color: var(--dim); margin-top: 3px; }
+.donut-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; min-width: 130px; flex: 1; }
+.donut-legend li { display: flex; align-items: center; gap: 7px; font-size: 12px; color: var(--dim); }
+.donut-legend b { margin-left: auto; font: 600 12.5px var(--mono); color: var(--fg); }
+.legend-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.legend-dot.done, .stack-bar .seg.done, .area-stack .seg.done { background: var(--green); }
+.legend-dot.open, .stack-bar .seg.open, .area-stack .seg.open { background: var(--cyan); }
+.legend-dot.overdue, .stack-bar .seg.overdue, .area-stack .seg.overdue { background: var(--red); }
+.stack-bar { display: flex; height: 8px; width: 100%; background: var(--surface-3); border-radius: 6px; overflow: hidden; margin-top: 12px; }
+.stack-bar .seg { display: block; height: 100%; }
+.rank-bar { height: 5px; background: var(--surface-3); border-radius: 4px; overflow: hidden; margin-top: 6px; }
+.rank-bar-fill { height: 100%; border-radius: 4px; background: linear-gradient(90deg, var(--cyan), var(--blue)); }
+.rank-1 .rank-bar-fill { background: linear-gradient(90deg, var(--yellow), var(--green)); }
+.area-stack { display: flex; height: 6px; background: var(--surface-3); border-radius: 4px; overflow: hidden; margin-bottom: 8px; }
+.area-stack .seg { display: block; height: 100%; }
+.chart-subhead { margin: 16px 0 8px; font: 600 11.5px var(--mono); color: var(--dim); text-transform: uppercase; letter-spacing: .05em; }
+.project-bars { display: flex; flex-direction: column; gap: 9px; }
+.project-bar-row { display: grid; grid-template-columns: minmax(80px, 1fr) minmax(60px, 2fr) auto; align-items: center; gap: 10px; color: var(--fg); text-decoration: none; }
+.project-bar-row:hover { text-decoration: none; }
+.project-bar-name { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.project-bar-track { height: 7px; background: var(--surface-3); border-radius: 4px; overflow: hidden; }
+.project-bar-fill { display: block; height: 100%; border-radius: 4px; }
+.project-bar-value { font: 11px var(--mono); color: var(--dim); white-space: nowrap; }
+
 .empty-state { padding: 18px; text-align: center; color: var(--dim); font-size: 13px; background: var(--surface-2); border-radius: 8px; border: 1px dashed var(--line); }
 
 @media (max-width: 768px) {

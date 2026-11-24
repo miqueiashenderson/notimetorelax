@@ -1846,6 +1846,291 @@ function renderSprints() {
   }
 }
 
+function metricaNumero(valor) {
+  let numero = Number(valor);
+  if (!isFinite(numero)) numero = 0;
+  return numero;
+}
+
+function metricaMaximo(valores) {
+  let maximo = 0;
+  for (let i = 0; i < valores.length; i += 1) {
+    const atual = metricaNumero(valores[i]);
+    if (atual > maximo) maximo = atual;
+  }
+  if (maximo <= 0) maximo = 1;
+  return maximo;
+}
+
+function metricaPercentual(parte, total) {
+  let valor = 0;
+  if (total > 0) {
+    valor = Math.max(0, Math.min(100, metricaNumero(parte) / total * 100));
+  }
+  return Math.round(valor * 10) / 10;
+}
+
+function metricaDataCurta(iso) {
+  let texto = '';
+  if (typeof iso === 'string' && iso.length >= 10) {
+    texto = iso.slice(5).replace('-', '/');
+  }
+  return texto;
+}
+
+function metricaCor(valor, fallback) {
+  let cor = fallback;
+  if (typeof valor === 'string') {
+    const candidata = valor.trim();
+    if (/^#[0-9a-fA-F]{3,8}$/.test(candidata)) cor = candidata;
+  }
+  return cor;
+}
+
+function cartaoMetrica(titulo, selo, conteudo, classeExtra) {
+  let classe = '';
+  if (classeExtra) classe = ' ' + classeExtra;
+  let badge = '';
+  if (selo) badge = '<span class="badge-accent">' + esc(selo) + '</span>';
+  return '<section class="chart-card' + classe + '">' +
+    '<div class="chart-head"><h3>' + esc(titulo) + '</h3>' + badge + '</div>' +
+    conteudo +
+  '</section>';
+}
+
+function cartaoKpi(titulo, valor, detalhe, classeExtra) {
+  let classe = '';
+  if (classeExtra) classe = ' ' + classeExtra;
+  return '<div class="kpi-card' + classe + '">' +
+    '<span class="kpi-label">' + esc(titulo) + '</span>' +
+    '<strong class="kpi-value">' + esc(valor) + '</strong>' +
+    '<span class="kpi-detail">' + esc(detalhe) + '</span>' +
+  '</div>';
+}
+
+function barrasHorizontais(itens, opcoes) {
+  let html = '';
+  if (itens && itens.length) {
+    const valores = [];
+    for (let i = 0; i < itens.length; i += 1) {
+      valores.push(metricaNumero(itens[i][opcoes.valor]));
+    }
+    const maximo = metricaMaximo(valores);
+    let linhas = '';
+    for (let i = 0; i < itens.length; i += 1) {
+      const item = itens[i];
+      const valor = metricaNumero(item[opcoes.valor]);
+      const largura = metricaPercentual(valor, maximo);
+      const rotulo = esc(item[opcoes.rotulo] || '—');
+      const detalhe = esc(opcoes.detalhe(item));
+      const cor = metricaCor(opcoes.cor(item), 'var(--cyan)');
+      linhas += '<div class="hbar-row">' +
+        '<span class="hbar-label" title="' + rotulo + '">' + rotulo + '</span>' +
+        '<span class="hbar-track"><span class="hbar-fill" style="width:' + largura + '%;background:' + cor + '"></span></span>' +
+        '<span class="hbar-value">' + detalhe + '</span>' +
+      '</div>';
+    }
+    html = '<div class="hbar-list">' + linhas + '</div>';
+  } else {
+    html = '<div class="chart-empty">Sem dados para este gráfico.</div>';
+  }
+  return html;
+}
+
+function graficoThroughput(serie) {
+  let html = '';
+  const dias = Array.isArray(serie) ? serie : [];
+  if (!dias.length) {
+    html = '<div class="chart-empty">Sem entregas registradas no período.</div>';
+  } else {
+    const valores = [];
+    let total = 0;
+    for (let i = 0; i < dias.length; i += 1) {
+      const valor = metricaNumero(dias[i].completed);
+      valores.push(valor);
+      total += valor;
+    }
+    const maximo = metricaMaximo(valores);
+    let barras = '';
+    for (let i = 0; i < dias.length; i += 1) {
+      const altura = Math.max(2, metricaPercentual(valores[i], maximo));
+      const data = metricaDataCurta(dias[i].date);
+      barras += '<div class="vbar" title="' + esc(dias[i].date) + ': ' + valores[i] + ' concluídas">' +
+        '<span class="vbar-fill" style="height:' + altura + '%"></span>' +
+        '<span class="vbar-label">' + esc(data) + '</span>' +
+      '</div>';
+    }
+    html = '<div class="vchart"><div class="vchart-bars">' + barras + '</div>' +
+      '<div class="chart-foot"><span>' + esc(metricaDataCurta(dias[0].date)) + '</span>' +
+      '<span>Máx. ' + maximo + '/dia · Total ' + total + '</span>' +
+      '<span>' + esc(metricaDataCurta(dias[dias.length - 1].date)) + '</span>' +
+      '</div></div>';
+  }
+  return html;
+}
+
+function graficoBurndown(serie, sprint) {
+  let html = '';
+  const dias = Array.isArray(serie) ? serie : [];
+  if (!dias.length) {
+    html = '<div class="chart-empty">Sem sprint ativa com prazo definido.</div>';
+  } else {
+    const valores = [];
+    for (let i = 0; i < dias.length; i += 1) {
+      valores.push(metricaNumero(dias[i].remaining));
+    }
+    const maximo = metricaMaximo(valores);
+    const largura = 320;
+    const altura = 110;
+    let pontos = '';
+    let ideal = '';
+    for (let i = 0; i < dias.length; i += 1) {
+      let x = 0;
+      if (dias.length > 1) x = i / (dias.length - 1) * largura;
+      let restanteIdeal = 0;
+      if (dias.length > 1) restanteIdeal = dias.length - 1 - i;
+      const y = altura - metricaPercentual(valores[i], maximo) / 100 * altura;
+      const yIdeal = altura - metricaPercentual(restanteIdeal, dias.length - 1) / 100 * altura;
+      let separador = '';
+      if (i > 0) separador = ' ';
+      pontos += separador + x.toFixed(1) + ',' + y.toFixed(1);
+      ideal += separador + x.toFixed(1) + ',' + yIdeal.toFixed(1);
+    }
+    const area = 'M0,' + altura + ' L' + pontos.split(' ').join(' L') + ' L' + largura + ',' + altura + ' Z';
+    const restante = valores[valores.length - 1];
+    let nota = '';
+    if (sprint && sprint.name) nota = '<div class="chart-note">' + esc(sprint.name) + '</div>';
+    html = '<div class="linechart">' +
+      '<svg viewBox="0 0 320 110" preserveAspectRatio="none" role="img" aria-label="Tarefas restantes na sprint">' +
+        '<path class="lc-area" d="' + area + '"></path>' +
+        '<polyline class="lc-ideal" points="' + ideal + '"></polyline>' +
+        '<polyline class="lc-line" points="' + pontos + '"></polyline>' +
+      '</svg>' +
+      '<div class="chart-foot"><span>' + esc(metricaDataCurta(dias[0].date)) + '</span>' +
+      '<span>' + restante + ' restante(s)</span>' +
+      '<span>' + esc(metricaDataCurta(dias[dias.length - 1].date)) + '</span>' +
+      '</div>' + nota +
+    '</div>';
+  }
+  return html;
+}
+
+function graficoPrioridades(serie) {
+  let html = '';
+  const itens = Array.isArray(serie) ? serie : [];
+  let total = 0;
+  for (let i = 0; i < itens.length; i += 1) {
+    total += metricaNumero(itens[i].count);
+  }
+  if (total <= 0) {
+    html = '<div class="chart-empty">Sem tarefas por prioridade.</div>';
+  } else {
+    const circ = 314.2;
+    let offset = 0;
+    let arcos = '';
+    let legenda = '';
+    for (let i = 0; i < itens.length; i += 1) {
+      const item = itens[i];
+      const valor = metricaNumero(item.count);
+      if (valor > 0) {
+        const meta = PRIORITY_META[item.priority] || { label: item.priority, color: '#9a9aa4' };
+        const comprimento = valor / total * circ;
+        arcos += '<circle cx="60" cy="60" r="50" stroke="' + esc(meta.color) + '"' +
+          ' stroke-dasharray="' + comprimento.toFixed(1) + ' ' + circ.toFixed(1) + '"' +
+          ' stroke-dashoffset="' + (-offset).toFixed(1) + '"></circle>';
+        legenda += '<li><span class="legend-dot" style="background:' + esc(meta.color) + '"></span>' +
+          '<span>' + esc(meta.label) + '</span><b>' + valor + '</b></li>';
+        offset += comprimento;
+      }
+    }
+    html = '<div class="donut-layout">' +
+      '<div class="donut-wrap"><svg class="donut" viewBox="0 0 120 120" role="img" aria-label="Distribuição por prioridade">' +
+      '<circle class="donut-track" cx="60" cy="60" r="50"></circle>' + arcos +
+      '</svg><div class="donut-center"><strong>' + total + '</strong><span>tarefas</span></div></div>' +
+      '<ul class="donut-legend">' + legenda + '</ul></div>';
+  }
+  return html;
+}
+
+function painelMetricasProjeto(dados) {
+  const t = dados.totals || {};
+  const total = metricaNumero(t.total);
+  const taxaEntrega = metricaPercentual(t.done, total);
+  const kpis =
+    '<div class="metrics-kpis">' +
+      cartaoKpi('Total de tarefas', total, 'no projeto', '') +
+      cartaoKpi('Concluídas', metricaNumero(t.done), taxaEntrega + '% de entrega', 'ok') +
+      cartaoKpi('Em aberto', metricaNumero(t.open), 'aguardando conclusão', 'info') +
+      cartaoKpi('Atrasadas', metricaNumero(t.overdue), 'requer atenção', 'alert') +
+    '</div>';
+
+  let nomeSprint = 'sem sprint ativa';
+  if (dados.active_sprint && dados.active_sprint.name) {
+    nomeSprint = dados.active_sprint.name;
+  }
+  const throughput = cartaoMetrica(
+    'Entregas por dia',
+    'últimos ' + (dados.throughput || []).length + ' dias',
+    graficoThroughput(dados.throughput),
+    'wide'
+  );
+  const burndown = cartaoMetrica(
+    'Burn-down da sprint',
+    nomeSprint,
+    graficoBurndown(dados.burndown, dados.active_sprint),
+    ''
+  );
+  const colunas = cartaoMetrica(
+    'Fluxo por coluna',
+    'kanban',
+    barrasHorizontais(dados.by_column || [], {
+      valor: 'count',
+      rotulo: 'name',
+      cor: function () { return '#3ddbd9'; },
+      detalhe: function (item) { return metricaNumero(item.count) + ' tarefa(s)'; },
+    }),
+    ''
+  );
+  const prioridades = cartaoMetrica(
+    'Prioridades',
+    'distribuição',
+    graficoPrioridades(dados.by_priority),
+    ''
+  );
+  const carga = cartaoMetrica(
+    'Carga de trabalho',
+    'pessoas e equipes',
+    barrasHorizontais(dados.workload || [], {
+      valor: 'estimate',
+      rotulo: 'name',
+      cor: function (item) { return item.color; },
+      detalhe: function (item) {
+        return metricaNumero(item.estimate) + ' pts · ' + metricaNumero(item.count) + ' tarefa(s)';
+      },
+    }),
+    ''
+  );
+  let cicloTexto = 'sem concluídas';
+  if (dados.cycle_time_days !== null && dados.cycle_time_days !== undefined) {
+    cicloTexto = 'tempo médio: ' + metricaNumero(dados.cycle_time_days) + ' dia(s)';
+  }
+  const velocidade = cartaoMetrica(
+    'Velocidade das sprints',
+    (dados.velocity || []).length + ' encerrada(s)',
+    barrasHorizontais(dados.velocity || [], {
+      valor: 'done',
+      rotulo: 'name',
+      cor: function () { return '#42be65'; },
+      detalhe: function (item) { return metricaNumero(item.done) + ' concluídas'; },
+    }) + '<div class="chart-note">' + cicloTexto + '</div>',
+    ''
+  );
+
+  return '<div class="metrics-dashboard">' + kpis +
+    '<div class="metrics-charts">' + throughput + burndown + colunas +
+    prioridades + carga + velocidade + '</div></div>';
+}
+
 async function carregarMetricas() {
   const container = $('metrics');
   if (container) {
@@ -1867,13 +2152,7 @@ async function carregarMetricas() {
           '<p>Crie tarefas para acompanhar o progresso do projeto.</p>' +
         '</div>';
       } else {
-        container.innerHTML =
-          '<div class="form-grid" style="grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:16px;">' +
-            '<div class="sprint-card"><h3>Total de Tarefas</h3><div style="font-size:26px;font-weight:700;margin-top:6px;">' + (t.total || 0) + '</div></div>' +
-            '<div class="sprint-card"><h3>Concluídas</h3><div style="font-size:26px;font-weight:700;color:var(--green);margin-top:6px;">' + (t.done || 0) + '</div></div>' +
-            '<div class="sprint-card"><h3>Em Aberto</h3><div style="font-size:26px;font-weight:700;color:var(--cyan);margin-top:6px;">' + (t.open || 0) + '</div></div>' +
-            '<div class="sprint-card"><h3>Atrasadas</h3><div style="font-size:26px;font-weight:700;color:var(--red);margin-top:6px;">' + (t.overdue || 0) + '</div></div>' +
-          '</div>';
+        container.innerHTML = painelMetricasProjeto(r.data);
       }
     }
   }

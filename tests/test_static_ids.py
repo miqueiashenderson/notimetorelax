@@ -18,3 +18,20 @@ def test_projetos_js_ids_exist_in_template():
                      "btnTaskManageLabels", "taskLabelsPick"}
     faltando = sorted(refs - ids - dinamicos)
     assert not faltando, f"IDs referenciados em projetos.js ausentes no template: {faltando}"
+
+
+def test_painel_de_metricas_renderiza_todos_os_graficos():
+    js = (ROOT / "static" / "projetos.js").read_text()
+    painel = re.search(r"function painelMetricasProjeto\(dados\) \{(.*?)\n\}", js, re.S)
+    assert painel, "painelMetricasProjeto() não encontrada"
+
+    corpo = painel.group(1)
+    for chave in (
+        "throughput", "burndown", "by_column", "by_priority",
+        "workload", "velocity", "cycle_time_days",
+    ):
+        assert "dados." + chave in corpo, f"gráfico não usa {chave}"
+
+    for funcao in ("graficoThroughput", "graficoBurndown", "graficoPrioridades", "barrasHorizontais"):
+        assert "function " + funcao in js, f"falta o renderizador {funcao}"
+    assert "<svg" in js, "os gráficos de linha e rosca devem usar SVG puro"

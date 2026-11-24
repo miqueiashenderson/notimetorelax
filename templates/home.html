@@ -1,6 +1,28 @@
 {% extends "base.html" %}
 {% block title %}Início — {{ workspace.name }}{% endblock %}
 {% block content %}
+{# Valores derivados dos dados já calculados em get_workspace_dashboard_metrics #}
+{% set tot = metrics.totals if metrics else {} %}
+{% set total_tarefas = tot.total_tasks or 0 %}
+{% set concluidas = tot.done or 0 %}
+{% set abertas = tot.open or 0 %}
+{% set atrasadas = tot.overdue or 0 %}
+{% set taxa = tot.completion_rate or 0 %}
+{% set base_total = total_tarefas or 1 %}
+{% set pct_concluidas = (concluidas / base_total * 100) | round(1) %}
+{% set pct_abertas = (abertas / base_total * 100) | round(1) %}
+{% set pct_atrasadas = (atrasadas / base_total * 100) | round(1) %}
+{% set circunferencia = 314.2 %}
+{% set arco = taxa * circunferencia / 100 %}
+{% set max_pontos = 1 %}
+{% if metrics and metrics.ranking %}
+  {% set pontos = metrics.ranking | map(attribute='points') | list %}
+  {% if pontos %}
+    {% set maior_pontuacao = pontos | max %}
+    {% if maior_pontuacao > 0 %}{% set max_pontos = maior_pontuacao %}{% endif %}
+  {% endif %}
+{% endif %}
+
 <header class="page-head">
   <div>
     <h1>Início</h1>
@@ -64,26 +86,57 @@
     <span class="badge">{{ metrics.totals.total_projects if metrics else 0 }} projeto(s) ativo(s)</span>
   </div>
 
-  <div class="metrics-grid">
-    <div class="metric-card">
-      <span class="metric-label">Total de Tarefas</span>
-      <span class="metric-value">{{ metrics.totals.total_tasks if metrics else 0 }}</span>
-      <span class="metric-sub">{{ metrics.totals.total_estimate or 0 }} pts estimados</span>
+  <div class="overview-grid">
+    <div class="chart-card">
+      <div class="chart-head">
+        <h3>Saúde das entregas</h3>
+        <span class="badge-accent">{{ total_tarefas }} tarefa(s)</span>
+      </div>
+      <div class="donut-layout">
+        <div class="donut-wrap">
+          <svg class="donut" viewBox="0 0 120 120" role="img" aria-label="{{ taxa }}% das tarefas concluídas">
+            <circle class="donut-track" cx="60" cy="60" r="50"></circle>
+            <circle class="donut-arc" cx="60" cy="60" r="50" stroke-dasharray="{{ arco | round(1) }} {{ circunferencia }}"></circle>
+          </svg>
+          <div class="donut-center">
+            <strong>{{ taxa }}%</strong>
+            <span>concluídas</span>
+          </div>
+        </div>
+        <ul class="donut-legend">
+          <li><span class="legend-dot done"></span><span>Concluídas</span><b>{{ concluidas }}</b></li>
+          <li><span class="legend-dot open"></span><span>Em aberto</span><b>{{ abertas }}</b></li>
+          <li><span class="legend-dot overdue"></span><span>Atrasadas</span><b>{{ atrasadas }}</b></li>
+        </ul>
+      </div>
+      <div class="stack-bar" title="{{ concluidas }} concluídas, {{ abertas }} em aberto, {{ atrasadas }} atrasadas">
+        <span class="seg done" style="width: {{ pct_concluidas }}%"></span>
+        <span class="seg open" style="width: {{ pct_abertas }}%"></span>
+        <span class="seg overdue" style="width: {{ pct_atrasadas }}%"></span>
+      </div>
     </div>
-    <div class="metric-card success">
-      <span class="metric-label">Tarefas Concluídas</span>
-      <span class="metric-value">{{ metrics.totals.done if metrics else 0 }}</span>
-      <span class="metric-sub">{{ metrics.totals.done_estimate or 0 }} pts entregues</span>
-    </div>
-    <div class="metric-card info">
-      <span class="metric-label">Em Aberto</span>
-      <span class="metric-value">{{ metrics.totals.open if metrics else 0 }}</span>
-      <span class="metric-sub">{{ metrics.totals.completion_rate or 0 }}% taxa de entrega</span>
-    </div>
-    <div class="metric-card {{ 'danger' if metrics and metrics.totals.overdue > 0 else '' }}">
-      <span class="metric-label">Atrasadas</span>
-      <span class="metric-value">{{ metrics.totals.overdue if metrics else 0 }}</span>
-      <span class="metric-sub">requer atenção</span>
+
+    <div class="metrics-grid">
+      <div class="metric-card">
+        <span class="metric-label">Total de Tarefas</span>
+        <span class="metric-value">{{ total_tarefas }}</span>
+        <span class="metric-sub">{{ tot.total_estimate or 0 }} pts estimados</span>
+      </div>
+      <div class="metric-card success">
+        <span class="metric-label">Tarefas Concluídas</span>
+        <span class="metric-value">{{ concluidas }}</span>
+        <span class="metric-sub">{{ tot.done_estimate or 0 }} pts entregues</span>
+      </div>
+      <div class="metric-card info">
+        <span class="metric-label">Em Aberto</span>
+        <span class="metric-value">{{ abertas }}</span>
+        <span class="metric-sub">{{ taxa }}% taxa de entrega</span>
+      </div>
+      <div class="metric-card {{ 'danger' if atrasadas > 0 else '' }}">
+        <span class="metric-label">Atrasadas</span>
+        <span class="metric-value">{{ atrasadas }}</span>
+        <span class="metric-sub">requer atenção</span>
+      </div>
     </div>
   </div>
 </section>
@@ -125,6 +178,9 @@
               <span class="text-red">{{ r.overdue }} atrasada(s)</span>
               {% endif %}
             </div>
+            <div class="rank-bar" title="{{ r.points }} pontos">
+              <div class="rank-bar-fill" style="width: {{ (r.points / max_pontos * 100) | round(1) }}%"></div>
+            </div>
           </div>
         </div>
         {% endfor %}
@@ -156,6 +212,12 @@
             </div>
             <span class="progress-label">{{ tm.done }}/{{ tm.total }} ({{ tm.rate }}%)</span>
           </div>
+          {% set base_area = tm.total or 1 %}
+          <div class="area-stack" title="{{ tm.done }} concluídas, {{ tm.open }} em aberto, {{ tm.overdue }} atrasadas">
+            <span class="seg done" style="width: {{ (tm.done / base_area * 100) | round(1) }}%"></span>
+            <span class="seg open" style="width: {{ (tm.open / base_area * 100) | round(1) }}%"></span>
+            <span class="seg overdue" style="width: {{ (tm.overdue / base_area * 100) | round(1) }}%"></span>
+          </div>
           <div class="team-footer">
             <span>{{ tm.open }} em andamento</span>
             {% if tm.overdue > 0 %}
@@ -181,6 +243,18 @@
           <span class="project-bullet" style="background: {{ p.color }};"></span>
           <span class="project-title">{{ p.name }}</span>
           <span class="project-stat">{{ p.done }}/{{ p.total }}</span>
+        </a>
+        {% endfor %}
+      </div>
+      <h4 class="chart-subhead">Progresso por projeto</h4>
+      <div class="project-bars">
+        {% for p in metrics.projects %}
+        <a class="project-bar-row" href="/workspace/{{ workspace.slug }}/projetos?project={{ p.id }}" title="{{ p.name }}: {{ p.done }}/{{ p.total }} concluídas">
+          <span class="project-bar-name">{{ p.name | replace('\\n', '') | replace('\\r', '') }}</span>
+          <span class="project-bar-track">
+            <span class="project-bar-fill" style="width: {{ p.rate }}%; background: {{ p.color }};"></span>
+          </span>
+          <span class="project-bar-value">{{ p.done }}/{{ p.total }}</span>
         </a>
         {% endfor %}
       </div>

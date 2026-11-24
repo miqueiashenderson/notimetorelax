@@ -638,6 +638,10 @@ class TestEscalaEMetricas:
         assert dados["totals"]["total"] == 2
         assert dados["totals"]["done"] == 1
         assert feito["completed_at"]
+        assert len(dados["throughput"]) == 14
+        assert dados["by_column"]
+        assert len(dados["by_priority"]) == 4
+        assert isinstance(dados["cycle_time_days"], (int, float))
 
     def test_atividade_registrada(self, client, workspace, members):
         projeto = _projeto(client, workspace.slug)
