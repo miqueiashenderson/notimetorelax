@@ -51,6 +51,20 @@ def test_areas_do_sidebar_comecam_recolhidas():
     assert "const recolhido = !ESPACOS_EXPANDIDOS.has('geral');" in js
 
 
+def test_labels_do_projeto_seguem_a_area():
+    js = (ROOT / "static" / "projetos.js").read_text()
+    html = (ROOT / "templates" / "projetos.html").read_text()
+
+    assert "function espacoLabelsAtual()" in js
+    assert "'/labels/permissoes'" in js
+    assert "carregarLabelsArea()," in js
+    assert "PODE_GERENCIAR_LABELS" in js
+    assert 'id="labelsModalTitle"' in html
+    assert 'id="labelsModalDescricao"' in html
+    assert "Gerenciar etiquetas" in html
+    assert "Labels do workspace" not in html
+
+
 def test_gerenciar_labels_tem_um_unico_gatilho_no_painel_de_filtros():
     html = (ROOT / "templates" / "projetos.html").read_text()
     js = (ROOT / "static" / "projetos.js").read_text()

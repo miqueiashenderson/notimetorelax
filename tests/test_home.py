@@ -28,7 +28,7 @@ def test_home_graficos_usam_dados_das_metricas(client, workspace, members):
     assert "Prazos e atenção" in html
     assert "Pontualidade" in html
     assert "Prioridades" in html
-    assert "Etiquetas em uso" in html
+    assert "Etiquetas em uso" not in html
     assert 'class="priority-composition"' in html
     assert 'class="priority-rows"' in html
     assert "alta prioridade ou urgente" in html
@@ -37,7 +37,7 @@ def test_home_graficos_usam_dados_das_metricas(client, workspace, members):
     assert len(metricas["throughput"]) == 14
     assert "deadlines" in metricas
     assert "by_priority" in metricas
-    assert "by_label" in metricas
+    assert "by_label" not in metricas
     assert "punctuality" in metricas
     assert "overdue" in metricas["projects"][0]
 

@@ -302,12 +302,17 @@ class Task(Base):
 class Label(Base):
     __tablename__ = "labels"
     __table_args__ = (
-        UniqueConstraint("workspace_id", "name", name="uq_labels_workspace_name"),
+        UniqueConstraint(
+            "workspace_id", "space_id", "name", name="uq_labels_workspace_space_name"
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     workspace_id: Mapped[int] = mapped_column(
         ForeignKey("workspaces.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    space_id: Mapped[int] = mapped_column(
+        ForeignKey("spaces.id", ondelete="SET NULL"), index=True, nullable=True
     )
     name: Mapped[str] = mapped_column(nullable=False)
     color: Mapped[str] = mapped_column(default="#3ddbd9")
@@ -317,6 +322,7 @@ class Label(Base):
         return {
             "id": self.id,
             "workspace_id": self.workspace_id,
+            "space_id": self.space_id,
             "name": self.name,
             "color": self.color,
         }

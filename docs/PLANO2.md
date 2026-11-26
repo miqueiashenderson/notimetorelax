@@ -100,19 +100,21 @@ Na ordem de prioridade:
 | Modal de labels | Aberto no **contexto da área do projeto atual**, sem seletor |
 | Etiquetas iguais em áreas distintas | `by_label` **apenas nas Métricas do projeto**; remover do Início |
 
+**Status: implementado em 2026-11-26.**
+
 **Desenho:**
 
-- [ ] Adicionar `space_id` nullable em `Label`; `NULL` representa "Geral"/legado.
-- [ ] Manter a checagem de nome duplicado na aplicação (`workspace_id + space_id + name`): SQLite/Postgres tratam `NULL` como distinto em `UNIQUE`.
-- [ ] `list_labels(workspace_id, space_id)` passa a filtrar pela área; projetos sem área usam `space_id = NULL`.
-- [ ] `create_label`, `update_label` e `delete_label` recebem o `space_id` e validam a permissão: admin ou gerente da área (`SpaceMember.role == 'manager'`).
-- [ ] `set_task_labels` valida cada `label_id` contra o `workspace_id` **e** o `space_id` do projeto da tarefa — impede etiqueta de outra área.
-- [ ] Endpoints e bootstrap recebem/expõem o escopo da área do projeto aberto; `LABELS` deixa de ser global no front.
-- [ ] Modal de labels, filtro e picker da tarefa mostram só as etiquetas da área do projeto atual (ou "Geral" quando aplicável).
-- [ ] Padronizar o termo **Etiquetas** na UI (hoje convivem "labels" e "etiquetas").
-- [ ] Remover `by_label` do dashboard do Início; manter em Métricas do projeto.
+- [x] Adicionar `space_id` nullable em `Label`; `NULL` representa "Geral"/legado. O `UNIQUE` virou `(workspace_id, space_id, name)`; no SQLite a tabela foi reconstruída preservando `task_labels`, e a migração é idempotente.
+- [x] Manter a checagem de nome duplicado na aplicação (`workspace_id + space_id + name`): SQLite/Postgres tratam `NULL` como distinto em `UNIQUE`.
+- [x] `list_labels(workspace_id, space_id)` devolve as etiquetas **gerais + as da área**; projetos sem área usam `space_id = NULL` e veem só as gerais. Manter as gerais visíveis preserva a edição das tarefas legadas em projetos que passaram a ter área.
+- [x] `create_label`, `update_label` e `delete_label` validam a permissão: admin ou gerente da área (`SpaceMember.role == 'manager'`). Etiquetas gerais ficam só com administradores.
+- [x] `set_task_labels` valida cada `label_id` contra o `workspace_id` **e** o `space_id` do projeto da tarefa — etiqueta de outra área recebe 400.
+- [x] Endpoints e bootstrap recebem/expõem o escopo da área; `GET /labels/permissoes` informa se a área pode ser gerenciada; `LABELS` é recarregado a cada troca de projeto.
+- [x] Modal de labels, filtro e picker da tarefa mostram as etiquetas da área do projeto atual mais as gerais; etiquetas já aplicadas e fora do escopo continuam aparecendo no picker para não serem perdidas.
+- [x] Padronizar o termo **Etiquetas** na UI (hoje convivem "labels" e "etiquetas").
+- [x] Remover `by_label` do dashboard do Início; manter em Métricas do projeto.
 
-**Testes a adicionar:** etiqueta de área A não aparece em projeto da área B; `set_task_labels` rejeita `label_id` de outra área com 400; gerente da área consegue criar/editar, membro comum recebe 403; labels legadas continuam visíveis em projetos sem área; Início não contém `by_label`.
+**Testes adicionados:** `tests/test_labels_por_area.py` cobre escopo por área, mesmo nome em áreas distintas, projeto sem área, rejeição 400 em `set_task_labels`, desassociação ao apagar área, gerente vs. membro comum, etiqueta de outra área e migração legada. `tests/test_home.py` garante que o Início não traz `by_label`.
 
 ---
 

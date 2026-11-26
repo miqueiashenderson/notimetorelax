@@ -653,8 +653,8 @@
       </select>
       <button class="btn btn-sm btn-ghost" id="btnDeleteSavedFilter" type="button" hidden title="Excluir filtro salvo selecionado">Excluir filtro</button>
       <button class="btn btn-sm btn-ghost" id="btnSaveFilter" title="Salvar os filtros atuais">Salvar filtro</button>
-      <button class="btn btn-sm btn-ghost" id="btnManageLabels" type="button" title="Gerenciar labels do workspace">Gerenciar labels</button>
       {% endif %}
+      <button class="btn btn-sm btn-ghost" id="btnManageLabels" type="button" title="Gerenciar etiquetas da área">Gerenciar etiquetas</button>
       <span class="toolbar-hint" title="Atalhos de teclado">N nova · / busca · Esc fecha</span>
       <span class="spacer"></span>
     </div>
@@ -670,8 +670,8 @@
         </select>
       </label>
       <label class="filter-field"><span>Sprint</span><select id="filterSprint" aria-label="Filtrar por sprint"><option value="">Todas</option><option value="none">Sem sprint</option></select></label>
-      <label class="filter-field"><span>Label</span>
-        <select id="filterLabel" aria-label="Filtrar por label"><option value="">Todas</option></select>
+      <label class="filter-field"><span>Etiqueta</span>
+        <select id="filterLabel" aria-label="Filtrar por etiqueta"><option value="">Todas</option></select>
       </label>
       {% if user %}
       <div class="filter-field" id="filterSaveWrap" hidden><span>Salvar filtro atual</span>
@@ -906,26 +906,26 @@
   </div>
 </div>
 
-<!-- Modal de Labels -->
+<!-- Modal de Etiquetas -->
 <div class="overlay" id="labelsOverlay" hidden>
   <div class="modal" style="width:min(560px,100%);" role="dialog" aria-modal="true">
     <div class="modal-head">
-      <h2>Labels do workspace</h2>
+      <h2 id="labelsModalTitle">Etiquetas</h2>
       <button class="icon-btn" id="labelsClose" aria-label="Fechar">
         <svg class="svg-icon" width="14" height="14" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>
       </button>
     </div>
     <div class="modal-body">
-      <div style="background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:10px;margin-bottom:10px;font-size:12px;color:var(--dim);">
-        Labels são etiquetas do workspace para classificar tarefas. Elas aparecem nos cards, no filtro e no modal de tarefa.
+      <div id="labelsModalDescricao" style="background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:10px;margin-bottom:10px;font-size:12px;color:var(--dim);">
+        Etiquetas da área atual mais as etiquetas gerais. Elas aparecem nos cards, no filtro e no modal de tarefa.
       </div>
       <div id="labelsAdminForm" style="display:flex;gap:8px;align-items:end;flex-wrap:wrap;margin-bottom:12px;">
         <label class="field" style="flex:1;min-width:180px;margin:0;">Nome<input id="labelFormName" maxlength="40" placeholder="Ex.: Urgente"></label>
         <label class="field" style="width:120px;margin:0;">Cor<input id="labelFormColor" type="color" value="#3ddbd9"></label>
-        <button class="btn btn-primary btn-sm" id="labelFormSubmit" type="button">Criar label</button>
+        <button class="btn btn-primary btn-sm" id="labelFormSubmit" type="button">Criar etiqueta</button>
       </div>
-      <div id="labelsAdminHint" class="dim" style="font-size:12px;margin-bottom:10px;" hidden>Apenas administradores podem criar, editar ou apagar labels.</div>
-      <div style="font:700 12px var(--mono);color:var(--dim);margin:6px 0;">LABELS CADASTRADAS</div>
+      <div id="labelsAdminHint" class="dim" style="font-size:12px;margin-bottom:10px;" hidden>Apenas administradores e gerentes da área podem criar, editar ou apagar etiquetas. Etiquetas gerais são administradas por administradores.</div>
+      <div style="font:700 12px var(--mono);color:var(--dim);margin:6px 0;">ETIQUETAS CADASTRADAS</div>
       <div id="labelsList" style="display:flex;flex-direction:column;gap:8px;"></div>
     </div>
     <div class="modal-actions">

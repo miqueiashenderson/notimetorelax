@@ -24,7 +24,7 @@ const ACTION_LABEL = {
   'task.deleted': 'apagou a tarefa',
   'comment.created': 'comentou em',
   'link.added': 'adicionou um link em',
-  'labels.updated': 'alterou labels de',
+  'labels.updated': 'alterou etiquetas de',
   'dependency.added': 'adicionou dependência em',
   'sprint.created': 'criou a sprint',
   'sprint.started': 'iniciou a sprint',
@@ -38,6 +38,7 @@ const ACTION_LABEL = {
 let SPACES = DADOS.spaces || [];
 let PROJECTS = DADOS.projects || [];
 let LABELS = DADOS.labels || [];
+let PODE_GERENCIAR_LABELS = !!DADOS.pode_gerenciar_labels;
 let MEMBERS = DADOS.members || [];
 let TEAMS = DADOS.teams || [];
 let IS_ADMIN = !!DADOS.is_admin;
@@ -667,7 +668,7 @@ function renderActiveFilterChips() {
   }
   if (FILTERS.label) {
     const l = LABELS.find(x => String(x.id) === String(FILTERS.label));
-    chips.push({ key: 'label', label: 'Label: ' + (l ? l.name : FILTERS.label) });
+    chips.push({ key: 'label', label: 'Etiqueta: ' + (l ? l.name : FILTERS.label) });
   }
 
   if (!chips.length) {
@@ -1019,6 +1020,7 @@ async function carregarProjeto() {
       api(base() + '/projects/' + currentProjectId + '/board?' + qs.toString()),
       api(base() + '/projects/' + currentProjectId + '/backlog?' + qs.toString()),
       api(base() + '/projects/' + currentProjectId + '/sprints'),
+      carregarLabelsArea(),
     ]);
 
     if (!rBoard.ok) {
@@ -1057,6 +1059,32 @@ function membrosProjetoRelevantes() {
   return lista;
 }
 
+function espacoLabelsAtual() {
+  const projeto = currentProject();
+  const espacoId = projeto ? projeto.space_id : null;
+  return espacoId ? String(espacoId) : '';
+}
+
+function nomeEspacoLabelsAtual() {
+  const projeto = currentProject();
+  if (!projeto || !projeto.space_id) return 'Geral';
+  const espaco = SPACES.find(s => String(s.id) === String(projeto.space_id));
+  return espaco ? espaco.name : 'Geral';
+}
+
+function labelsDisponiveisNaTarefa(tarefa) {
+  const lista = Array.isArray(LABELS) ? LABELS.slice() : [];
+  const ids = new Set(lista.map(l => l.id));
+  const antigas = tarefa && Array.isArray(tarefa.labels) ? tarefa.labels : [];
+  antigas.forEach(l => {
+    if (!ids.has(l.id)) {
+      ids.add(l.id);
+      lista.push(l);
+    }
+  });
+  return lista;
+}
+
 function atualizarLabelsNoTaskModal() {
   const container = $('taskLabelsPick');
   if (!container) return;
@@ -1064,9 +1092,10 @@ function atualizarLabelsNoTaskModal() {
   if (selecionadas.size === 0 && TASK_EDIT && Array.isArray(TASK_EDIT.labels)) {
     selecionadas = new Set(TASK_EDIT.labels.map(l => l.id));
   }
-  let html = '<span style="font-size:12px;color:var(--dim);">Nenhuma label no workspace.</span>';
-  if (Array.isArray(LABELS) && LABELS.length) {
-    html = LABELS.map(l => {
+  const disponiveis = labelsDisponiveisNaTarefa(TASK_EDIT);
+  let html = '<span style="font-size:12px;color:var(--dim);">Nenhuma etiqueta nesta área.</span>';
+  if (disponiveis.length) {
+    html = disponiveis.map(l => {
       let marcado = '';
       if (selecionadas.has(l.id)) marcado = ' checked';
       return '<label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:' + esc(l.color) + ';cursor:pointer;">' +
@@ -1077,13 +1106,24 @@ function atualizarLabelsNoTaskModal() {
   container.innerHTML = html;
 }
 
-async function carregarLabelsWorkspace() {
-  const r = await api(base() + '/labels');
+async function carregarLabelsArea() {
+  const espaco = espacoLabelsAtual();
+  const sufixo = espaco ? '?space_id=' + encodeURIComponent(espaco) : '';
+  const [r, rPermissao] = await Promise.all([
+    api(base() + '/labels' + sufixo),
+    api(base() + '/labels/permissoes' + sufixo),
+  ]);
   if (r.ok && Array.isArray(r.data)) {
     LABELS = r.data;
-    renderFilterOptions();
-    atualizarLabelsNoTaskModal();
+    if (FILTERS.label && !LABELS.some(l => String(l.id) === String(FILTERS.label))) {
+      FILTERS.label = '';
+    }
   }
+  if (rPermissao.ok && rPermissao.data && typeof rPermissao.data.pode_gerenciar === 'boolean') {
+    PODE_GERENCIAR_LABELS = rPermissao.data.pode_gerenciar;
+  }
+  renderFilterOptions();
+  atualizarLabelsNoTaskModal();
   return r;
 }
 
@@ -1091,28 +1131,36 @@ function renderLabelsModal() {
   const list = $('labelsList');
   const form = $('labelsAdminForm');
   const hint = $('labelsAdminHint');
+  const titulo = $('labelsModalTitle');
+  const descricao = $('labelsModalDescricao');
+  const nomeEspaco = nomeEspacoLabelsAtual();
+  if (titulo) titulo.textContent = 'Etiquetas · ' + nomeEspaco;
+  if (descricao) descricao.textContent = 'Etiquetas da área ' + nomeEspaco + ' mais as etiquetas gerais. Elas aparecem nos cards, no filtro e no modal de tarefa.';
   if (!list) return;
-  if (form) form.hidden = !IS_ADMIN;
-  if (hint) hint.hidden = !!IS_ADMIN;
+  if (form) form.hidden = !PODE_GERENCIAR_LABELS;
+  if (hint) hint.hidden = !!PODE_GERENCIAR_LABELS;
 
   if (!Array.isArray(LABELS) || !LABELS.length) {
-    list.innerHTML = '<div class="member-picker-empty">Nenhuma label cadastrada ainda.</div>';
+    list.innerHTML = '<div class="member-picker-empty">Nenhuma etiqueta cadastrada nesta área.</div>';
   } else {
     list.innerHTML = LABELS.map(l => {
       const cor = esc(l.color || '#3ddbd9');
       const nome = esc(l.name || '');
+      const escopo = l.space_id ? '' : '<span class="badge">Geral</span>';
+      const podeEditar = PODE_GERENCIAR_LABELS && (l.space_id || IS_ADMIN);
       let acoes = '';
-      if (IS_ADMIN) {
+      if (podeEditar) {
         acoes = '<div style="display:flex;gap:6px;align-items:center;">' +
-          '<input type="color" value="' + cor + '" data-label-color="' + l.id + '" title="Cor da label" style="width:34px;height:30px;padding:0;border:none;background:transparent;cursor:pointer;">' +
+          '<input type="color" value="' + cor + '" data-label-color="' + l.id + '" title="Cor da etiqueta" style="width:34px;height:30px;padding:0;border:none;background:transparent;cursor:pointer;">' +
           '<button type="button" class="btn btn-sm" data-label-save="' + l.id + '">Salvar</button>' +
           '<button type="button" class="btn btn-sm btn-danger" data-label-del="' + l.id + '">Apagar</button>' +
         '</div>';
       }
       return '<div class="space-member-row" style="gap:10px;">' +
         '<span class="chip chip-label" style="color:' + cor + ';border-color:' + cor + ';">' + nome + '</span>' +
+        escopo +
         '<span style="flex:1"></span>' +
-        (IS_ADMIN
+        (podeEditar
           ? '<input class="input" value="' + nome + '" maxlength="40" data-label-name="' + l.id + '" style="max-width:220px;">'
           : '') +
         acoes +
@@ -1127,7 +1175,7 @@ function abrirLabelsModal() {
   renderLabelsModal();
   overlay.hidden = false;
   const nome = $('labelFormName');
-  if (nome && IS_ADMIN) nome.focus();
+  if (nome && PODE_GERENCIAR_LABELS) nome.focus();
 }
 
 function fecharLabelsModal() {
@@ -1135,8 +1183,8 @@ function fecharLabelsModal() {
   if (overlay) overlay.hidden = true;
 }
 
-async function criarLabelWorkspace() {
-  if (!IS_ADMIN) return;
+async function criarLabelArea() {
+  if (!PODE_GERENCIAR_LABELS) return;
   const nameInput = $('labelFormName');
   const colorInput = $('labelFormColor');
   const btn = $('labelFormSubmit');
@@ -1144,35 +1192,38 @@ async function criarLabelWorkspace() {
   const name = nameInput.value.trim();
   const color = colorInput.value || '#3ddbd9';
   if (!name) {
-    toast('Informe o nome da label.', true);
+    toast('Informe o nome da etiqueta.', true);
     nameInput.focus();
     return;
   }
   btn.disabled = true;
+  const espaco = espacoLabelsAtual();
+  const corpo = { name, color };
+  if (espaco) corpo.space_id = Number(espaco);
   const r = await api(base() + '/labels', {
     method: 'POST', headers: JSONHDR,
-    body: JSON.stringify({ name, color }),
+    body: JSON.stringify(corpo),
   });
   btn.disabled = false;
   if (!r.ok) {
-    toast((r.data && r.data.erro) || 'Não foi possível criar a label.', true);
+    toast((r.data && r.data.erro) || 'Não foi possível criar a etiqueta.', true);
     return;
   }
   nameInput.value = '';
-  await carregarLabelsWorkspace();
+  await carregarLabelsArea();
   renderLabelsModal();
-  toast('Label criada.');
+  toast('Etiqueta criada.');
 }
 
-async function salvarLabelWorkspace(labelId) {
-  if (!IS_ADMIN) return;
+async function salvarLabelArea(labelId) {
+  if (!PODE_GERENCIAR_LABELS) return;
   const nameInput = document.querySelector('[data-label-name="' + labelId + '"]');
   const colorInput = document.querySelector('[data-label-color="' + labelId + '"]');
   if (!nameInput || !colorInput) return;
   const name = nameInput.value.trim();
   const color = colorInput.value || '#3ddbd9';
   if (!name) {
-    toast('Nome da label é obrigatório.', true);
+    toast('Nome da etiqueta é obrigatório.', true);
     return;
   }
   const r = await api(base() + '/labels/' + labelId, {
@@ -1180,27 +1231,27 @@ async function salvarLabelWorkspace(labelId) {
     body: JSON.stringify({ name, color }),
   });
   if (!r.ok) {
-    toast((r.data && r.data.erro) || 'Não foi possível atualizar a label.', true);
+    toast((r.data && r.data.erro) || 'Não foi possível atualizar a etiqueta.', true);
     return;
   }
-  await carregarLabelsWorkspace();
+  await carregarLabelsArea();
   renderLabelsModal();
-  toast('Label atualizada.');
+  toast('Etiqueta atualizada.');
 }
 
-async function apagarLabelWorkspace(labelId) {
-  if (!IS_ADMIN) return;
+async function apagarLabelArea(labelId) {
+  if (!PODE_GERENCIAR_LABELS) return;
   const label = LABELS.find(l => l.id === labelId);
-  const nome = label ? label.name : 'esta label';
-  if (!confirm('Apagar a label "' + nome + '"? Ela será removida das tarefas.')) return;
+  const nome = label ? label.name : 'esta etiqueta';
+  if (!confirm('Apagar a etiqueta "' + nome + '"? Ela será removida das tarefas.')) return;
   const r = await api(base() + '/labels/' + labelId, { method: 'DELETE' });
   if (!r.ok) {
-    toast((r.data && r.data.erro) || 'Não foi possível apagar a label.', true);
+    toast((r.data && r.data.erro) || 'Não foi possível apagar a etiqueta.', true);
     return;
   }
-  await carregarLabelsWorkspace();
+  await carregarLabelsArea();
   renderLabelsModal();
-  toast('Label apagada.');
+  toast('Etiqueta apagada.');
 }
 
 function renderFilterOptions() {
@@ -2434,12 +2485,12 @@ function renderTaskModal() {
   const timesOpt = TEAMS.map(time =>
     '<option value="' + time.id + '"' + (time.id === t.assignee_team_id ? ' selected' : '') + '>' + esc(time.name) + '</option>'
   ).join('');
-  const labelsPick = LABELS.map(l => {
+  const labelsPick = labelsDisponiveisNaTarefa(t).map(l => {
     const marcado = (t.labels || []).some(x => x.id === l.id);
     return '<label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;color:' + esc(l.color) + ';cursor:pointer;">' +
       '<input type="checkbox" class="label-check" value="' + l.id + '"' + (marcado ? ' checked' : '') + '> ' +
       esc(l.name) + '</label>';
-  }).join(' ') || '<span style="font-size:12px;color:var(--dim);">Nenhuma label no workspace.</span>';
+  }).join(' ') || '<span style="font-size:12px;color:var(--dim);">Nenhuma etiqueta nesta área.</span>';
 
   let extras = '';
   const subtarefas = t.subtasks || [];
@@ -2576,7 +2627,7 @@ function renderTaskModal() {
         '<label class="field" style="grid-column:1/-1;">Prazo final (Data de término)<input id="tDue" type="date" value="' + esc(t.due_date || '') + '"></label>' +
       '</div>' +
       '<label class="field">Tarefa pai<select id="tParent"><option value="">Nenhuma (tarefa principal)</option>' + parentOptions + '</select></label>' +
-      '<div class="field"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;"><span>Labels</span><button type="button" class="btn btn-sm btn-ghost" id="btnTaskManageLabels">Gerenciar labels</button></div><div id="taskLabelsPick" style="display:flex;gap:10px;flex-wrap:wrap;padding:4px 0;">' + labelsPick + '</div></div>' +
+      '<div class="field"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;"><span>Etiquetas</span><button type="button" class="btn btn-sm btn-ghost" id="btnTaskManageLabels">Gerenciar etiquetas</button></div><div id="taskLabelsPick" style="display:flex;gap:10px;flex-wrap:wrap;padding:4px 0;">' + labelsPick + '</div></div>' +
     '</div>' + extras;
 
   $('tAssigneeType').addEventListener('change', e => {
@@ -3197,24 +3248,24 @@ function bindEvents() {
     if (e.target === labelsOverlay) fecharLabelsModal();
   });
   const labelFormSubmit = $('labelFormSubmit');
-  if (labelFormSubmit) labelFormSubmit.addEventListener('click', criarLabelWorkspace);
+  if (labelFormSubmit) labelFormSubmit.addEventListener('click', criarLabelArea);
   const labelFormName = $('labelFormName');
   if (labelFormName) labelFormName.addEventListener('keydown', e => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      criarLabelWorkspace();
+      criarLabelArea();
     }
   });
   const labelsList = $('labelsList');
   if (labelsList) labelsList.addEventListener('click', e => {
     const saveBtn = e.target.closest('[data-label-save]');
     if (saveBtn) {
-      salvarLabelWorkspace(Number(saveBtn.dataset.labelSave));
+      salvarLabelArea(Number(saveBtn.dataset.labelSave));
       return;
     }
     const delBtn = e.target.closest('[data-label-del]');
     if (delBtn) {
-      apagarLabelWorkspace(Number(delBtn.dataset.labelDel));
+      apagarLabelArea(Number(delBtn.dataset.labelDel));
     }
   });
 

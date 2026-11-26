@@ -502,8 +502,11 @@ def delete_space(space_id: int, workspace_id: int, actor_user_id=None) -> bool:
         )
         if not espaco:
             return False
-        # Desassocia os projetos deste espaço para não perdê-los.
+        # Desassocia projetos e etiquetas deste espaço para não perdê-los.
         sess.query(Project).filter_by(space_id=space_id, workspace_id=workspace_id).update(
+            {"space_id": None}
+        )
+        sess.query(Label).filter_by(space_id=space_id, workspace_id=workspace_id).update(
             {"space_id": None}
         )
         sess.query(SpaceMember).filter_by(space_id=space_id).delete(
@@ -1160,30 +1163,67 @@ def delete_column(column_id: int, project_id: int, workspace_id: int, actor_user
 # ─── Labels ─────────────────────────────────────────────────────────────────
 
 
-def list_labels(workspace_id: int):
+def _espaco_label_valido(sess, workspace_id: int, space_id) -> bool:
+    """None representa a etiqueta "Geral"; áreas precisam existir no workspace."""
+    if space_id is None:
+        return True
+    if not isinstance(space_id, int) or isinstance(space_id, bool):
+        return False
+    return (
+        sess.query(Space).filter_by(id=space_id, workspace_id=workspace_id).first()
+        is not None
+    )
+
+
+def list_labels(workspace_id: int, space_id=None):
+    """Etiquetas gerais (legado) mais as da área informada.
+
+    Projetos sem área recebem ``space_id=None`` e veem apenas as gerais.
+    """
     with Session(get_engine()) as sess:
         return [
             label.to_dict()
             for label in sess.query(Label)
-            .filter_by(workspace_id=workspace_id)
+            .filter(
+                Label.workspace_id == workspace_id,
+                or_(Label.space_id == space_id, Label.space_id.is_(None)),
+            )
             .order_by(func.lower(Label.name))
             .all()
         ]
 
 
-def create_label(workspace_id: int, name: str, color: str | None = None, actor_user_id=None):
+def get_label(label_id: int, workspace_id: int):
+    with Session(get_engine()) as sess:
+        label = sess.query(Label).filter_by(id=label_id, workspace_id=workspace_id).first()
+        return label.to_dict() if label else None
+
+
+def create_label(
+    workspace_id: int, name: str, color: str | None = None,
+    space_id=None, actor_user_id=None,
+):
     nome = _texto(name, 40)
     if not nome:
         return None
     with Session(get_engine()) as sess:
+        if not _espaco_label_valido(sess, workspace_id, space_id):
+            return None
         existente = (
-            sess.query(Label).filter_by(workspace_id=workspace_id, name=nome).first()
+            sess.query(Label)
+            .filter_by(workspace_id=workspace_id, space_id=space_id, name=nome)
+            .first()
         )
         if existente:
             return None
-        total = sess.query(Label).filter_by(workspace_id=workspace_id).count()
+        total = (
+            sess.query(Label)
+            .filter_by(workspace_id=workspace_id, space_id=space_id)
+            .count()
+        )
         label = Label(
             workspace_id=workspace_id,
+            space_id=space_id,
             name=nome,
             color=color if (isinstance(color, str) and re.match(r"^#[0-9a-fA-F]{6}$", color)) else _cor_por_indice(total + 2),
         )
@@ -1200,7 +1240,19 @@ def update_label(label_id: int, workspace_id: int, data: dict, actor_user_id=Non
             return None
         if "name" in data:
             nome = _texto(data.get("name"), 40)
-            if nome:
+            if nome and nome != label.name:
+                conflito = (
+                    sess.query(Label)
+                    .filter(
+                        Label.workspace_id == workspace_id,
+                        Label.space_id == label.space_id,
+                        Label.name == nome,
+                        Label.id != label_id,
+                    )
+                    .first()
+                )
+                if conflito:
+                    return None
                 label.name = nome
         if "color" in data and isinstance(data.get("color"), str) and re.match(
             r"^#[0-9a-fA-F]{6}$", data["color"]
@@ -2630,16 +2682,27 @@ def set_task_labels(task_id: int, workspace_id: int, label_ids, actor_user_id=No
         )
         if not tarefa:
             return None, "Tarefa não encontrada."
+        projeto = (
+            sess.query(Project)
+            .filter_by(id=tarefa.project_id, workspace_id=workspace_id)
+            .first()
+        )
+        espaco_id = projeto.space_id if projeto else None
         validos = {
             row[0]
             for row in sess.query(Label.id)
-            .filter(Label.workspace_id == workspace_id, Label.id.in_(ids))
+            .filter(
+                Label.workspace_id == workspace_id,
+                or_(Label.space_id == espaco_id, Label.space_id.is_(None)),
+                Label.id.in_(ids),
+            )
             .all()
         }
+        if len(validos) != len(ids):
+            return None, "Etiqueta inválida para esta área."
         sess.query(TaskLabel).filter_by(task_id=task_id).delete(synchronize_session=False)
         for label_id in ids:
-            if label_id in validos:
-                sess.add(TaskLabel(task_id=task_id, label_id=label_id))
+            sess.add(TaskLabel(task_id=task_id, label_id=label_id))
         _registrar_atividade(
             sess, workspace_id, tarefa.project_id, actor_user_id, "task", task_id,
             "labels.updated", {"labels": sorted(validos)},
@@ -3434,7 +3497,6 @@ def get_workspace_dashboard_metrics(workspace_id: int):
             "throughput": _entregas_por_dia(concluidas),
             "deadlines": _resumo_prazos(abertas, nomes_projetos),
             "by_priority": prioridades,
-            "by_label": _resumo_etiquetas(sess, tarefas, workspace_id),
             "punctuality": pontualidade,
         }
 

@@ -436,11 +436,77 @@ def _deduplicar_schedule_entries(engine):
             sess.commit()
 
 
+def _migrar_labels_por_area(engine):
+    """Escopa as labels por área, preservando as tarefas que já as usam.
+
+    O SQLite não permite alterar uma constraint UNIQUE existente, então a
+    tabela é reconstruída. Labels antigas viram "Geral" (``space_id`` nulo).
+    """
+    from sqlalchemy import inspect, text
+
+    insp = inspect(engine)
+    if "labels" not in set(insp.get_table_names()):
+        return
+    if "space_id" in {c["name"] for c in insp.get_columns("labels")}:
+        return
+
+    if engine.dialect.name == "sqlite":
+        proxy = engine.raw_connection()
+        conexao = proxy.driver_connection
+        isolamento_original = conexao.isolation_level
+        try:
+            conexao.isolation_level = None
+            conexao.execute("PRAGMA foreign_keys=OFF")
+            conexao.executescript(
+                """
+                CREATE TABLE labels_nova (
+                    id INTEGER PRIMARY KEY,
+                    workspace_id INTEGER NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+                    space_id INTEGER REFERENCES spaces(id) ON DELETE SET NULL,
+                    name VARCHAR NOT NULL,
+                    color VARCHAR NOT NULL,
+                    created_at VARCHAR NOT NULL,
+                    CONSTRAINT uq_labels_workspace_space_name
+                        UNIQUE (workspace_id, space_id, name)
+                );
+                INSERT INTO labels_nova (id, workspace_id, space_id, name, color, created_at)
+                    SELECT id, workspace_id, NULL, name, color, created_at FROM labels;
+                DROP TABLE labels;
+                ALTER TABLE labels_nova RENAME TO labels;
+                CREATE INDEX ix_labels_workspace_id ON labels (workspace_id);
+                CREATE INDEX ix_labels_space_id ON labels (space_id);
+                """
+            )
+        finally:
+            conexao.execute("PRAGMA foreign_keys=ON")
+            conexao.isolation_level = isolamento_original
+            proxy.close()
+        return
+
+    with engine.begin() as conn:
+        conn.execute(text(
+            "ALTER TABLE labels ADD COLUMN space_id INTEGER "
+            "REFERENCES spaces(id) ON DELETE SET NULL"
+        ))
+        conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_labels_space_id ON labels (space_id)"
+        ))
+        conn.execute(text(
+            "ALTER TABLE labels DROP CONSTRAINT IF EXISTS uq_labels_workspace_name"
+        ))
+        conn.execute(text(
+            "ALTER TABLE labels ADD CONSTRAINT uq_labels_workspace_space_name "
+            "UNIQUE (workspace_id, space_id, name)"
+        ))
+
+
 def _migrate(engine):
     from sqlalchemy import inspect, text
 
     insp = inspect(engine)
     tables = set(insp.get_table_names())
+
+    _migrar_labels_por_area(engine)
 
     if "members" in tables:
         member_cols = {c["name"] for c in insp.get_columns("members")}

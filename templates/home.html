@@ -56,7 +56,6 @@
 {% set max_prioridade = (prioridades | map(attribute='count') | max) or 1 %}
 {% set cores_prioridade = {'baixa': '#42be65', 'media': '#4589ff', 'alta': '#f1c21b', 'urgente': '#ee5396'} %}
 {% set prioridade_critica = prioridades | selectattr('priority', 'in', ['alta', 'urgente']) | map(attribute='count') | sum %}
-{% set etiquetas = metrics.by_label if metrics else [] %}
 
 <header class="page-head">
   <div>
@@ -282,22 +281,6 @@
       {% endif %}
     </div>
 
-    <div class="chart-card">
-      <div class="chart-head">
-        <h3>Etiquetas em uso</h3>
-        <span class="badge">{{ etiquetas | length }}</span>
-      </div>
-      <div class="label-chips">
-        {% for l in etiquetas %}
-        <span class="label-chip">
-          <span class="label-dot" style="background: {{ l.color }};"></span>
-          {{ l.name }} <b>{{ l.count }}</b>
-        </span>
-        {% else %}
-        <span class="chart-empty-inline">Nenhuma etiqueta em uso.</span>
-        {% endfor %}
-      </div>
-    </div>
   </div>
 </section>
 

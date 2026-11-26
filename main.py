@@ -1767,6 +1767,28 @@ def _can_manage_space(ws, user_id, space_id: int) -> bool:
     return bool(user_id and projects_db.is_space_lead(space_id, user_id, ws.id))
 
 
+def _can_manage_labels(ws, user_id, space_id) -> bool:
+    """Gerencia etiquetas da área; "Geral" fica só com administradores."""
+    resultado = _projetos_admin_ok(ws, user_id)
+    if not resultado and space_id is not None:
+        resultado = _can_manage_space(ws, user_id, space_id)
+    return resultado
+
+
+def _label_space_id(ws, valor):
+    """Normaliza o espaço da etiqueta; None representa a etiqueta "Geral"."""
+    space_id = None
+    valido = True
+    if valor is not None and valor != "":
+        try:
+            space_id = int(valor)
+        except (TypeError, ValueError):
+            valido = False
+        if valido and projects_db.get_space(space_id, ws.id) is None:
+            valido = False
+    return space_id, valido
+
+
 def _can_manage_project(ws, user_id, project_id: int) -> bool:
     """Admin global ou gerente da área do projeto."""
     if _projetos_admin_ok(ws, user_id):
@@ -1825,6 +1847,7 @@ async def projetos_page(request: Request, slug: str):
             "spaces": projects_db.list_spaces(ws.id),
             "projects": projects_db.list_projects(ws.id),
             "labels": projects_db.list_labels(ws.id),
+            "pode_gerenciar_labels": _can_manage_labels(ws, uid, None),
             "members": [m.to_dict() for m in members_dict.values()],
             "teams": _teams_payload(ws, snapshot),
             "slots": SLOTS,
@@ -2028,7 +2051,7 @@ async def api_get_project(request: Request, slug: str, project_id: int):
     if not projeto:
         return JSONResponse({"erro": "Projeto não encontrado."}, status_code=404)
     projeto["columns"] = projects_db.list_columns(project_id)
-    projeto["labels"] = projects_db.list_labels(ws.id)
+    projeto["labels"] = projects_db.list_labels(ws.id, projeto.get("space_id"))
     projeto["sprints"] = projects_db.list_sprints(project_id, ws.id)
     return JSONResponse(projeto)
 
@@ -2193,11 +2216,26 @@ async def api_delete_column(request: Request, slug: str, project_id: int, column
 
 
 @app.get("/api/workspace/{slug}/labels")
-async def api_list_labels(request: Request, slug: str):
+async def api_list_labels(request: Request, slug: str, space_id: str | None = None):
     ws, err = _load_authed_ws(request, slug)
     if err:
         return err
-    return JSONResponse(projects_db.list_labels(ws.id))
+    espaco_id, valido = _label_space_id(ws, space_id)
+    if not valido:
+        return JSONResponse({"erro": "Área não encontrada."}, status_code=400)
+    return JSONResponse(projects_db.list_labels(ws.id, espaco_id))
+
+
+@app.get("/api/workspace/{slug}/labels/permissoes")
+async def api_permissoes_labels(request: Request, slug: str, space_id: str | None = None):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    espaco_id, valido = _label_space_id(ws, space_id)
+    if not valido:
+        return JSONResponse({"erro": "Área não encontrada."}, status_code=400)
+    user_id = _current_user_id(request)
+    return JSONResponse({"pode_gerenciar": _can_manage_labels(ws, user_id, espaco_id)})
 
 
 @app.post("/api/workspace/{slug}/labels")
@@ -2206,14 +2244,18 @@ async def api_create_label(request: Request, slug: str):
     if err:
         return err
     user_id = _current_user_id(request)
-    if not _projetos_admin_ok(ws, user_id):
-        return JSONResponse({"erro": "Apenas administradores podem criar labels."}, status_code=403)
     body = await request.json()
+    espaco_id, valido = _label_space_id(ws, body.get("space_id"))
+    if not valido:
+        return JSONResponse({"erro": "Área não encontrada."}, status_code=400)
+    if not _can_manage_labels(ws, user_id, espaco_id):
+        return JSONResponse({"erro": "Apenas administradores e gerentes da área podem criar etiquetas."}, status_code=403)
     label = projects_db.create_label(
-        ws.id, body.get("name", ""), body.get("color"), actor_user_id=user_id
+        ws.id, body.get("name", ""), body.get("color"),
+        space_id=espaco_id, actor_user_id=user_id,
     )
     if not label:
-        return JSONResponse({"erro": "Nome inválido ou label já existe."}, status_code=400)
+        return JSONResponse({"erro": "Nome inválido ou etiqueta já existe."}, status_code=400)
     return JSONResponse(label)
 
 
@@ -2223,12 +2265,15 @@ async def api_update_label(request: Request, slug: str, label_id: int):
     if err:
         return err
     user_id = _current_user_id(request)
-    if not _projetos_admin_ok(ws, user_id):
-        return JSONResponse({"erro": "Apenas administradores podem editar labels."}, status_code=403)
+    atual = projects_db.get_label(label_id, ws.id)
+    if not atual:
+        return JSONResponse({"erro": "Etiqueta não encontrada."}, status_code=404)
+    if not _can_manage_labels(ws, user_id, atual.get("space_id")):
+        return JSONResponse({"erro": "Apenas administradores e gerentes da área podem editar etiquetas."}, status_code=403)
     body = await request.json()
     label = projects_db.update_label(label_id, ws.id, body, actor_user_id=user_id)
     if not label:
-        return JSONResponse({"erro": "Label não encontrada."}, status_code=404)
+        return JSONResponse({"erro": "Nome inválido ou etiqueta já existe."}, status_code=400)
     return JSONResponse(label)
 
 
@@ -2238,10 +2283,13 @@ async def api_delete_label(request: Request, slug: str, label_id: int):
     if err:
         return err
     user_id = _current_user_id(request)
-    if not _projetos_admin_ok(ws, user_id):
-        return JSONResponse({"erro": "Apenas administradores podem apagar labels."}, status_code=403)
+    atual = projects_db.get_label(label_id, ws.id)
+    if not atual:
+        return JSONResponse({"erro": "Etiqueta não encontrada."}, status_code=404)
+    if not _can_manage_labels(ws, user_id, atual.get("space_id")):
+        return JSONResponse({"erro": "Apenas administradores e gerentes da área podem apagar etiquetas."}, status_code=403)
     if not projects_db.delete_label(label_id, ws.id):
-        return JSONResponse({"erro": "Label não encontrada."}, status_code=404)
+        return JSONResponse({"erro": "Etiqueta não encontrada."}, status_code=404)
     return JSONResponse({"ok": True})
 
 
