@@ -453,6 +453,82 @@
   .field textarea{resize:vertical;line-height:1.5;}
   .form-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;}
 
+  /* Timesheet */
+  .modal-timesheet{width:min(980px,100%);background:linear-gradient(180deg,rgba(61,219,217,.05),transparent 180px),var(--surface);}
+  .timesheet-head{padding:16px 20px;gap:12px;background:linear-gradient(100deg,rgba(61,219,217,.08),transparent 60%);}
+  .timesheet-head-icon{width:38px;height:38px;border-radius:10px;display:flex;align-items:center;justify-content:center;flex:none;background:rgba(61,219,217,.13);color:var(--cyan);border:1px solid rgba(61,219,217,.25);}
+  .timesheet-head-text{flex:1;min-width:0;}
+  .timesheet-head h2{margin:0;font-size:15px;font-weight:700;letter-spacing:.01em;}
+  .timesheet-subtitle{margin:3px 0 0;font:11px var(--mono);color:var(--dim);letter-spacing:.03em;}
+  .timesheet-body{gap:12px;padding:16px 20px 20px;}
+  .timesheet-toolbar{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);}
+  .timesheet-filters{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;}
+  .timesheet-filters .field{min-width:130px;}
+  .timesheet-toolbar-actions{display:flex;align-items:center;gap:8px;margin-left:auto;}
+  .timesheet-summary{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;}
+  .ts-stat{position:relative;overflow:hidden;padding:12px 14px;border:1px solid var(--line);border-radius:9px;background:var(--surface);}
+  .ts-stat::before{content:"";position:absolute;inset:0 auto 0 0;width:3px;background:var(--accent,var(--cyan));}
+  .ts-stat.info{--accent:var(--cyan);border-color:rgba(61,219,217,.32);}
+  .ts-stat.purple{--accent:var(--purple);border-color:rgba(190,149,255,.32);}
+  .ts-stat.yellow{--accent:var(--yellow);border-color:rgba(241,194,27,.32);}
+  .ts-stat-label{display:block;font:600 10px var(--mono);color:var(--dim);text-transform:uppercase;letter-spacing:.06em;}
+  .ts-stat-value{display:block;margin-top:5px;font:700 22px var(--mono);line-height:1.1;color:var(--accent,var(--cyan));}
+  .ts-stat-note{display:block;margin-top:4px;font-size:11px;color:var(--dim);}
+  .ts-source-track{display:block;height:4px;margin-top:9px;border-radius:3px;background:var(--surface-3);overflow:hidden;}
+  .ts-source-track > i{display:block;height:100%;background:var(--purple);}
+  .timesheet-table-wrap{border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--surface);}
+  .timesheet-table-wrap .empty{padding:36px 16px;text-align:center;line-height:1.6;}
+  .ts-table{width:100%;min-width:720px;border-collapse:collapse;font-size:12.5px;}
+  .ts-table thead th{position:sticky;top:0;z-index:1;padding:10px 12px;text-align:left;font:600 10px var(--mono);color:var(--dim);text-transform:uppercase;letter-spacing:.06em;background:var(--surface-2);border-bottom:1px solid var(--line);}
+  .ts-table tbody td{padding:10px 12px;border-top:1px solid var(--line-subtle);vertical-align:middle;}
+  .ts-table tbody tr:not(.ts-day-row):hover > td{background:rgba(61,219,217,.04);}
+  .ts-table .ts-day-row > td{padding:8px 12px;background:rgba(255,255,255,.02);font:600 10.5px var(--mono);color:var(--dim);text-transform:uppercase;letter-spacing:.06em;}
+  .ts-day-total{margin-left:8px;color:var(--cyan);}
+  .ts-person{display:flex;align-items:center;gap:8px;white-space:nowrap;}
+  .ts-avatar{width:26px;height:26px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;flex:none;font:700 10px var(--mono);color:var(--cyan);background:rgba(61,219,217,.12);border:1px solid rgba(61,219,217,.2);}
+  .ts-task{display:block;font-weight:600;color:var(--fg);}
+  .ts-project{display:block;font:10.5px var(--mono);color:var(--dim);margin-top:2px;}
+  .ts-desc{display:block;max-width:260px;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .ts-hours{text-align:right;white-space:nowrap;}
+  .ts-hours strong{font:700 13px var(--mono);color:var(--cyan);}
+  .ts-bar{display:block;width:90px;height:3px;margin:5px 0 0 auto;border-radius:3px;background:var(--surface-3);overflow:hidden;}
+  .ts-bar > i{display:block;height:100%;border-radius:3px;background:linear-gradient(90deg,var(--cyan),rgba(61,219,217,.35));}
+  .ts-pill{display:inline-block;padding:3px 8px;border-radius:20px;font:600 10px var(--mono);white-space:nowrap;}
+  .ts-pill.timer{background:rgba(61,219,217,.13);color:var(--cyan);}
+  .ts-pill.manual{background:rgba(190,149,255,.15);color:var(--purple);}
+  .ts-table tfoot th{padding:11px 12px;text-align:right;font:700 12px var(--mono);color:var(--fg);background:var(--surface-2);border-top:1px solid var(--line);}
+  .ts-table tfoot th:first-child{text-align:left;color:var(--dim);}
+  .ts-metric{display:flex;align-items:center;gap:12px;padding:14px;border:1px dashed rgba(61,219,217,.3);border-radius:9px;background:linear-gradient(110deg,rgba(61,219,217,.06),transparent 70%);}
+  .ts-metric-icon{width:34px;height:34px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;flex:none;background:rgba(61,219,217,.12);color:var(--cyan);}
+  .ts-metric-text{flex:1;min-width:0;}
+  .ts-metric-text strong{display:block;font-size:12.5px;}
+  .ts-metric-text span{display:block;margin-top:3px;font-size:11px;color:var(--dim);}
+  @media (max-width:768px){
+    .timesheet-summary{grid-template-columns:repeat(2,minmax(0,1fr));}
+    .timesheet-summary .ts-stat:last-child{grid-column:1/-1;}
+    .timesheet-toolbar-actions{margin-left:0;width:100%;}
+    .timesheet-toolbar-actions .btn{flex:1;}
+  }
+  @media (max-width:640px){
+    .modal-timesheet{width:100%;height:min(92vh,100%);}
+    .timesheet-body{padding:12px;}
+    .timesheet-filters{display:grid;grid-template-columns:1fr 1fr;width:100%;}
+    .timesheet-filters .field:nth-child(3){grid-column:1/-1;}
+    .ts-table{min-width:0;display:block;}
+    .ts-table thead{display:none;}
+    .ts-table tbody{display:block;padding:8px;}
+    .ts-table tbody tr:not(.ts-day-row){display:grid;grid-template-columns:1fr;gap:3px;margin:8px 0;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--surface-2);}
+    .ts-table tbody td{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:2px 0;border:0;text-align:right;}
+    .ts-table tbody td::before{content:attr(data-label);flex:none;font:600 10px var(--mono);color:var(--dim);text-transform:uppercase;letter-spacing:.05em;}
+    .ts-table .ts-day-row{display:block;margin:12px 0 4px;}
+    .ts-table .ts-day-row > td{display:block;padding:0 2px;background:none;border:0;}
+    .ts-table .ts-day-row > td::before{content:none;}
+    .ts-table .ts-person{white-space:normal;justify-content:flex-end;}
+    .ts-table .ts-desc{max-width:190px;white-space:normal;text-align:right;}
+    .ts-table .ts-bar{margin-left:auto;}
+    .ts-table tfoot{display:none;}
+  }
+
   /* Pessoas da Área/Projeto Modal */
   .space-member-row{display:flex;align-items:center;gap:10px;padding:8px 10px;background:var(--surface-2);border:1px solid var(--line);border-radius:6px;}
   .member-picker{display:flex;flex-direction:column;gap:8px;}
@@ -880,20 +956,33 @@
 </div>
 
 <div class="overlay" id="timesheetOverlay" hidden>
-  <div class="modal" style="width:min(880px,100%);" role="dialog" aria-modal="true">
-    <div class="modal-head">
-      <h2>Timesheet semanal</h2>
+  <div class="modal modal-timesheet" role="dialog" aria-modal="true" aria-labelledby="timesheetTitle">
+    <div class="modal-head timesheet-head">
+      <span class="timesheet-head-icon" aria-hidden="true">
+        <svg class="svg-icon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3.5 2"></path></svg>
+      </span>
+      <div class="timesheet-head-text">
+        <h2 id="timesheetTitle">Timesheet semanal</h2>
+        <p class="timesheet-subtitle" id="timesheetPeriod">Horas apontadas por pessoa, projeto e tarefa</p>
+      </div>
       <button class="icon-btn" id="timesheetClose" aria-label="Fechar">×</button>
     </div>
-    <div class="modal-body">
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;">
-        <label class="field">De<input type="date" id="timesheetStart"></label>
-        <label class="field">Até<input type="date" id="timesheetEnd"></label>
-        <label class="field">Pessoa<select id="timesheetUser"></select></label>
-        <button class="btn btn-sm" id="timesheetFilter">Filtrar</button>
-        <button class="btn btn-sm btn-primary" id="timesheetExport">Exportar CSV</button>
+    <div class="modal-body timesheet-body">
+      <div class="timesheet-toolbar">
+        <div class="timesheet-filters">
+          <label class="field">De<input type="date" id="timesheetStart"></label>
+          <label class="field">Até<input type="date" id="timesheetEnd"></label>
+          <label class="field">Pessoa<select id="timesheetUser"></select></label>
+        </div>
+        <div class="timesheet-toolbar-actions">
+          <button class="btn btn-sm" id="timesheetFilter">Filtrar</button>
+          <button class="btn btn-sm btn-primary" id="timesheetExport">Exportar CSV</button>
+        </div>
       </div>
-      <div id="timesheetTable" style="overflow-x:auto;margin-top:12px;"></div>
+      <div class="timesheet-summary" id="timesheetSummary" hidden></div>
+      <div class="timesheet-table-wrap" id="timesheetTable">
+        <div class="empty">Escolha um período para carregar o timesheet.</div>
+      </div>
     </div>
   </div>
 </div>

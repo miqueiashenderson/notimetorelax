@@ -43,6 +43,17 @@ def test_painel_de_metricas_renderiza_todos_os_graficos():
     assert "<svg" in js, "os gráficos de linha e rosca devem usar SVG puro"
 
 
+def test_timesheet_tem_layout_de_resumo_e_tabela_cartao():
+    html = (ROOT / "templates" / "projetos.html").read_text()
+    js = (ROOT / "static" / "projetos.js").read_text()
+    assert 'id="timesheetSummary"' in html
+    assert 'class="modal modal-timesheet"' in html
+    assert ".ts-table" in html
+    assert ".timesheet-summary" in html
+    assert "ts-stat" in js
+    assert 'data-label="Horas"' in js
+
+
 def test_areas_do_sidebar_comecam_recolhidas():
     js = (ROOT / "static" / "projetos.js").read_text()
     assert "const ESPACOS_EXPANDIDOS = new Set();" in js

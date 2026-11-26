@@ -1220,56 +1220,186 @@ function queryTimesheet() {
   return params.toString();
 }
 
+function horasTimesheet(segundos) {
+  let horas = 0;
+  if (segundos) horas = Number(segundos) / 3600;
+  return horas.toFixed(2).replace('.', ',');
+}
+
+function iniciaisTimesheet(nome) {
+  let ficha = '';
+  if (nome) {
+    const partes = String(nome).trim().split(/\s+/);
+    if (partes.length) {
+      ficha = partes[0].slice(0, 1).toUpperCase();
+      if (partes.length > 1) ficha += partes[partes.length - 1].slice(0, 1).toUpperCase();
+    }
+  }
+  return ficha || '·';
+}
+
+function periodoTimesheet() {
+  let texto = 'Horas apontadas por pessoa, projeto e tarefa';
+  const inicio = $('timesheetStart');
+  const fim = $('timesheetEnd');
+  let valorInicio = '';
+  let valorFim = '';
+  if (inicio) valorInicio = inicio.value;
+  if (fim) valorFim = fim.value;
+  if (valorInicio || valorFim) {
+    texto = fmtData(valorInicio || valorFim);
+    if (valorInicio && valorFim) texto += ' — ' + fmtData(valorFim);
+  }
+  return texto;
+}
+
 function renderTimesheetUsuarios() {
   const select = $('timesheetUser');
-  if (!select) return;
-  let html = '<option value="">Todas as pessoas</option>';
-  const atual = select.value;
-  if (USER && USER.id) {
-    html += '<option value="' + USER.id + '">Minha conta</option>';
-  }
-  MEMBERS.forEach(membro => {
-    const userId = membro.user_id;
-    if (userId && userId !== (USER && USER.id)) {
-      html += '<option value="' + userId + '">' + esc(membro.name) + '</option>';
+  if (select) {
+    let html = '<option value="">Todas as pessoas</option>';
+    const atual = select.value;
+    if (USER && USER.id) {
+      html += '<option value="' + USER.id + '">Minha conta</option>';
     }
+    MEMBERS.forEach(membro => {
+      const userId = membro.user_id;
+      if (userId && userId !== (USER && USER.id)) {
+        html += '<option value="' + userId + '">' + esc(membro.name) + '</option>';
+      }
+    });
+    select.innerHTML = html;
+    if (atual) select.value = atual;
+  }
+}
+
+function agruparTimesheet(linhas) {
+  const grupos = [];
+  const indice = new Map();
+  linhas.forEach(item => {
+    const dia = item.date || '';
+    let grupo = indice.get(dia);
+    if (!grupo) {
+      grupo = { data: dia, itens: [], total: 0 };
+      indice.set(dia, grupo);
+      grupos.push(grupo);
+    }
+    grupo.itens.push(item);
+    grupo.total += Number(item.duration_seconds || 0);
   });
-  select.innerHTML = html;
-  if (atual) select.value = atual;
+  return grupos;
+}
+
+function maiorDuracaoTimesheet(linhas) {
+  let maior = 0;
+  linhas.forEach(item => {
+    const segundos = Number(item.duration_seconds || 0);
+    if (segundos > maior) maior = segundos;
+  });
+  return maior;
+}
+
+function renderResumoTimesheet(linhas) {
+  const resumo = $('timesheetSummary');
+  if (resumo) {
+    let total = 0;
+    let manuais = 0;
+    const pessoas = new Set();
+    linhas.forEach(item => {
+      total += Number(item.duration_seconds || 0);
+      if (item.source === 'manual') manuais += 1;
+      if (item.user_id) pessoas.add(item.user_id);
+    });
+    let percentual = 0;
+    if (linhas.length) percentual = Math.round((manuais * 100) / linhas.length);
+    const cronometro = linhas.length - manuais;
+    resumo.innerHTML =
+      '<div class="ts-stat info">' +
+        '<span class="ts-stat-label">Horas registradas</span>' +
+        '<span class="ts-stat-value">' + horasTimesheet(total) + '</span>' +
+        '<span class="ts-stat-note">no período selecionado</span>' +
+      '</div>' +
+      '<div class="ts-stat purple">' +
+        '<span class="ts-stat-label">Apontamentos</span>' +
+        '<span class="ts-stat-value">' + linhas.length + '</span>' +
+        '<span class="ts-stat-note">' + pessoas.size + ' pessoa(s) com registro</span>' +
+      '</div>' +
+      '<div class="ts-stat yellow">' +
+        '<span class="ts-stat-label">Origem</span>' +
+        '<span class="ts-stat-value">' + percentual + '%</span>' +
+        '<span class="ts-stat-note">' + manuais + ' manual · ' + cronometro + ' cronômetro</span>' +
+        '<span class="ts-source-track"><i style="width:' + percentual + '%"></i></span>' +
+      '</div>';
+    resumo.hidden = false;
+  }
+}
+
+function montarTabelaTimesheet(linhas) {
+  const grupos = agruparTimesheet(linhas);
+  const maior = maiorDuracaoTimesheet(linhas);
+  let total = 0;
+  const partes = [];
+  grupos.forEach(grupo => {
+    total += grupo.total;
+    partes.push(
+      '<tr class="ts-day-row"><td colspan="7">' + esc(fmtData(grupo.data)) +
+      '<span class="ts-day-total">' + horasTimesheet(grupo.total) + ' h</span></td></tr>'
+    );
+    grupo.itens.forEach(item => {
+      const segundos = Number(item.duration_seconds || 0);
+      let largura = 0;
+      if (maior > 0) largura = Math.max(4, Math.round((segundos / maior) * 100));
+      let origem = 'Cronômetro';
+      let classeOrigem = 'timer';
+      if (item.source === 'manual') {
+        origem = 'Manual';
+        classeOrigem = 'manual';
+      }
+      let descricao = item.description || 'Sem descrição';
+      let titulo = '';
+      if (item.description) titulo = ' title="' + esc(item.description) + '"';
+      partes.push(
+        '<tr>' +
+        '<td data-label="Data">' + esc(fmtData(item.date)) + '</td>' +
+        '<td data-label="Pessoa"><span class="ts-person">' +
+          '<span class="ts-avatar">' + esc(iniciaisTimesheet(item.user_name)) + '</span>' +
+          '<span>' + esc(item.user_name) + '</span></span></td>' +
+        '<td data-label="Projeto"><span class="ts-project">' + esc(item.project_title) + '</span></td>' +
+        '<td data-label="Tarefa"><span class="ts-task">#' + item.task_id + ' · ' + esc(item.task_title) + '</span></td>' +
+        '<td data-label="Descrição"><span class="ts-desc"' + titulo + '>' + esc(descricao) + '</span></td>' +
+        '<td data-label="Horas" class="ts-hours"><strong>' + horasTimesheet(segundos) + '</strong>' +
+          '<span class="ts-bar"><i style="width:' + largura + '%"></i></span></td>' +
+        '<td data-label="Origem"><span class="ts-pill ' + classeOrigem + '">' + origem + '</span></td>' +
+        '</tr>'
+      );
+    });
+  });
+  return '<table class="ts-table"><thead><tr>' +
+    '<th>Data</th><th>Pessoa</th><th>Projeto</th><th>Tarefa</th><th>Descrição</th><th>Horas</th><th>Origem</th>' +
+    '</tr></thead><tbody>' + partes.join('') + '</tbody><tfoot><tr>' +
+    '<th colspan="5">Total no período</th><th>' + horasTimesheet(total) + ' h</th><th></th>' +
+    '</tr></tfoot></table>';
 }
 
 async function carregarTimesheet() {
   const tabela = $('timesheetTable');
-  if (!tabela) return;
-  tabela.innerHTML = '<div class="empty">Carregando timesheet...</div>';
-  const r = await api(base() + '/time/timesheet?' + queryTimesheet());
-  if (!r.ok || !Array.isArray(r.data)) {
-    tabela.innerHTML = '<div class="empty">Não foi possível carregar o timesheet.</div>';
-  } else if (!r.data.length) {
-    tabela.innerHTML = '<div class="empty">Nenhum apontamento no período.</div>';
-  } else {
-    let total = 0;
-    const linhas = r.data.map(item => {
-      total += item.duration_seconds || 0;
-      const horas = (Number(item.duration_seconds || 0) / 3600).toFixed(2).replace('.', ',');
-      let origem = 'Cronômetro';
-      if (item.source === 'manual') origem = 'Manual';
-      return '<tr>' +
-        '<td>' + esc(fmtData(item.date)) + '</td>' +
-        '<td>' + esc(item.user_name) + '</td>' +
-        '<td>' + esc(item.project_title) + '</td>' +
-        '<td>' + esc(item.task_title) + '</td>' +
-        '<td>' + esc(item.description) + '</td>' +
-        '<td>' + horas + '</td>' +
-        '<td>' + esc(origem) + '</td>' +
-        '</tr>';
-    }).join('');
-    const totalHoras = (total / 3600).toFixed(2).replace('.', ',');
-    tabela.innerHTML = '<table class="data-table"><thead><tr>' +
-      '<th>Data</th><th>Pessoa</th><th>Projeto</th><th>Tarefa</th><th>Descrição</th><th>Horas</th><th>Origem</th>' +
-      '</tr></thead><tbody>' + linhas + '</tbody><tfoot><tr>' +
-      '<th colspan="5">Total</th><th>' + totalHoras + '</th><th></th>' +
-      '</tr></tfoot></table>';
+  if (tabela) {
+    const resumo = $('timesheetSummary');
+    const periodo = $('timesheetPeriod');
+    if (resumo) {
+      resumo.hidden = true;
+      resumo.innerHTML = '';
+    }
+    if (periodo) periodo.textContent = periodoTimesheet();
+    tabela.innerHTML = '<div class="empty">Carregando apontamentos...</div>';
+    const r = await api(base() + '/time/timesheet?' + queryTimesheet());
+    if (!r.ok || !Array.isArray(r.data)) {
+      tabela.innerHTML = '<div class="empty">Não foi possível carregar o timesheet.</div>';
+    } else if (!r.data.length) {
+      tabela.innerHTML = '<div class="empty">Nenhum apontamento no período.<br>Ajuste as datas ou lance tempo pelo cronômetro.</div>';
+    } else {
+      renderResumoTimesheet(r.data);
+      tabela.innerHTML = montarTabelaTimesheet(r.data);
+    }
   }
 }
 
@@ -1277,8 +1407,9 @@ function abrirTimesheet() {
   const overlay = $('timesheetOverlay');
   const inicio = $('timesheetStart');
   const fim = $('timesheetEnd');
-  if (inicio && !inicio.value) inicio.value = semanaAtual()[0];
-  if (fim && !fim.value) fim.value = semanaAtual()[1];
+  const semana = semanaAtual();
+  if (inicio && !inicio.value) inicio.value = semana[0];
+  if (fim && !fim.value) fim.value = semana[1];
   renderTimesheetUsuarios();
   if (overlay) overlay.hidden = false;
   carregarTimesheet();
@@ -2647,8 +2778,14 @@ function painelMetricasProjeto(dados) {
   const timesheetCard = cartaoMetrica(
     'Timesheet semanal',
     'horas por pessoa',
-    '<div class="chart-note">Apontamentos manuais e cronômetros por pessoa, projeto e tarefa.</div>' +
-    '<button type="button" class="btn btn-sm" data-open-timesheet>Abrir timesheet</button>',
+    '<div class="ts-metric">' +
+      '<span class="ts-metric-icon" aria-hidden="true">' +
+        '<svg class="svg-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3.5 2"></path></svg>' +
+      '</span>' +
+      '<span class="ts-metric-text"><strong>Apontamentos manuais e cronômetros</strong>' +
+      '<span>Resumo por pessoa, projeto e tarefa, com exportação em CSV.</span></span>' +
+      '<button type="button" class="btn btn-sm" data-open-timesheet>Abrir timesheet</button>' +
+    '</div>',
     ''
   );
 
