@@ -85,6 +85,35 @@ Na ordem de prioridade:
 
 **Testes a adicionar:** pausa/retomada preserva o total; lance manual não cria entrada negativa; editar/excluir respeita `user_id` e `workspace_id`; ocioso não contabiliza; CSV sem fórmula injetável.
 
+### 3.4 Labels (etiquetas) por área — validado em 2026-11-26 (P1)
+
+**Motivação:** labels com escopo de workspace inteiro geram uma lista grande e irrelevante para quem trabalha em uma área específica.
+
+**Estado atual:** `Label` com `workspace_id` e unique `(workspace_id, name)` (`models_projects.py:302`); lista carregada globalmente no bootstrap (`main.py:1827`), no `get_project` (`main.py:2031`), no `GET /labels` e no `set_task_labels` (`projects_db.py:2619`); `LABELS` global no front (`projetos.js:40`) usado por filtro, picker da tarefa e modal de admin; `by_label` aparece nas Métricas do projeto e no Início (`projects_db.py:3239/3437`).
+
+**Decisões validadas com o usuário:**
+
+| Decisão | Escolha |
+|---|---|
+| Labels já existentes | Manter como **Geral** (`space_id = NULL`), preservando os vínculos das tarefas |
+| Permissão de gerenciar | **Gerentes da área + administradores** |
+| Modal de labels | Aberto no **contexto da área do projeto atual**, sem seletor |
+| Etiquetas iguais em áreas distintas | `by_label` **apenas nas Métricas do projeto**; remover do Início |
+
+**Desenho:**
+
+- [ ] Adicionar `space_id` nullable em `Label`; `NULL` representa "Geral"/legado.
+- [ ] Manter a checagem de nome duplicado na aplicação (`workspace_id + space_id + name`): SQLite/Postgres tratam `NULL` como distinto em `UNIQUE`.
+- [ ] `list_labels(workspace_id, space_id)` passa a filtrar pela área; projetos sem área usam `space_id = NULL`.
+- [ ] `create_label`, `update_label` e `delete_label` recebem o `space_id` e validam a permissão: admin ou gerente da área (`SpaceMember.role == 'manager'`).
+- [ ] `set_task_labels` valida cada `label_id` contra o `workspace_id` **e** o `space_id` do projeto da tarefa — impede etiqueta de outra área.
+- [ ] Endpoints e bootstrap recebem/expõem o escopo da área do projeto aberto; `LABELS` deixa de ser global no front.
+- [ ] Modal de labels, filtro e picker da tarefa mostram só as etiquetas da área do projeto atual (ou "Geral" quando aplicável).
+- [ ] Padronizar o termo **Etiquetas** na UI (hoje convivem "labels" e "etiquetas").
+- [ ] Remover `by_label` do dashboard do Início; manter em Métricas do projeto.
+
+**Testes a adicionar:** etiqueta de área A não aparece em projeto da área B; `set_task_labels` rejeita `label_id` de outra área com 400; gerente da área consegue criar/editar, membro comum recebe 403; labels legadas continuam visíveis em projetos sem área; Início não contém `by_label`.
+
 ---
 
 ## 4. Bloco 2 — Acabamento (P2)
@@ -104,8 +133,9 @@ Na ordem de prioridade:
 1. **Bloco 0 completo** — nada de novo antes disso.
 2. **Notificações itens 1-3** — ganho de uso imediato e mexe pouco no modelo de dados.
 3. **Cronômetro itens 1-3** — fecha o ciclo de apontamento de horas, que alimenta diretamente o pedido de RH.
-4. **Quick wins da Capitania/RH** — priorizados pela matriz do item 3.1.
-5. **Bloco 2** — acabamento e sustentação.
+4. **Labels por área (item 3.4)** — mudança de modelo; fazer antes de ganhar volumes grandes de etiquetas.
+5. **Quick wins da Capitania/RH** — priorizados pela matriz do item 3.1.
+6. **Bloco 2** — acabamento e sustentação.
 
 ## 6. Fora de escopo
 
