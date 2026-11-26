@@ -2722,7 +2722,61 @@ async def api_list_notifications(request: Request, slug: str):
     ws, err = _load_authed_ws(request, slug)
     if err:
         return err
-    return JSONResponse(projects_db.list_notifications(ws.id, _current_user_id(request)))
+    user_id = _current_user_id(request)
+    unread_only = str(request.query_params.get("unread_only", "")).lower() in (
+        "1", "true", "yes",
+    )
+    if user_id:
+        projects_db.checar_prazos(ws.id, user_id)
+    return JSONResponse(
+        projects_db.list_notifications(ws.id, user_id, unread_only=unread_only)
+    )
+
+
+@app.get("/api/workspace/{slug}/notifications/preferences")
+async def api_get_notification_preferences(request: Request, slug: str):
+    ws, err = _load_authed_ws(request, slug)
+    resposta = err
+    if not resposta:
+        resposta = JSONResponse(
+            projects_db.get_notification_preferences(ws.id, _current_user_id(request))
+        )
+    return resposta
+
+
+@app.put("/api/workspace/{slug}/notifications/preferences")
+async def api_save_notification_preferences(request: Request, slug: str):
+    ws, err = _load_authed_ws(request, slug)
+    resposta = err
+    if not resposta:
+        user_id = _current_user_id(request)
+        if not user_id:
+            resposta = JSONResponse(
+                {"erro": "Faça login para ajustar suas preferências."}, status_code=400
+            )
+        else:
+            try:
+                body = await request.json()
+            except Exception:
+                body = {}
+            if not isinstance(body, dict):
+                body = {}
+            resposta = JSONResponse(
+                projects_db.save_notification_preferences(ws.id, user_id, body)
+            )
+    return resposta
+
+
+@app.post("/api/workspace/{slug}/notifications/read-all")
+async def api_read_all_notifications(request: Request, slug: str):
+    ws, err = _load_authed_ws(request, slug)
+    resposta = err
+    if not resposta:
+        total = projects_db.mark_all_notifications_read(
+            ws.id, _current_user_id(request)
+        )
+        resposta = JSONResponse({"ok": True, "updated": total})
+    return resposta
 
 
 @app.post("/api/workspace/{slug}/notifications/{notification_id}/read")
@@ -2742,6 +2796,23 @@ async def api_clear_notifications(request: Request, slug: str):
     if not resposta:
         total = projects_db.clear_notifications(ws.id, _current_user_id(request))
         resposta = JSONResponse({"ok": True, "deleted": total})
+    return resposta
+
+
+@app.delete("/api/workspace/{slug}/notifications/{notification_id}")
+async def api_delete_notification(request: Request, slug: str, notification_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    resposta = err
+    if not resposta:
+        removido = projects_db.delete_notification(
+            notification_id, ws.id, _current_user_id(request)
+        )
+        if not removido:
+            resposta = JSONResponse(
+                {"erro": "Notificação não encontrada."}, status_code=404
+            )
+        else:
+            resposta = JSONResponse({"ok": True})
     return resposta
 
 

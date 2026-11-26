@@ -578,6 +578,50 @@ def _migrate(engine):
                 "CREATE INDEX IF NOT EXISTS ix_tasks_parent ON tasks (parent_task_id)"
             ))
 
+    if "notifications" in tables:
+        notif_cols = {c["name"] for c in insp.get_columns("notifications")}
+        with engine.begin() as conn:
+            if "dedupe_key" not in notif_cols:
+                conn.execute(text(
+                    "ALTER TABLE notifications ADD COLUMN dedupe_key VARCHAR"
+                ))
+            conn.execute(text(
+                "CREATE INDEX IF NOT EXISTS ix_notifications_dedupe_key "
+                "ON notifications (dedupe_key)"
+            ))
+
+    if "time_entries" in tables:
+        time_cols = {c["name"] for c in insp.get_columns("time_entries")}
+        with engine.begin() as conn:
+            if "status" not in time_cols:
+                conn.execute(text(
+                    "ALTER TABLE time_entries ADD COLUMN status VARCHAR DEFAULT 'running'"
+                ))
+            if "accumulated_seconds" not in time_cols:
+                conn.execute(text(
+                    "ALTER TABLE time_entries ADD COLUMN accumulated_seconds INTEGER DEFAULT 0"
+                ))
+            if "resumed_at" not in time_cols:
+                conn.execute(text(
+                    "ALTER TABLE time_entries ADD COLUMN resumed_at VARCHAR"
+                ))
+            if "idle_seconds" not in time_cols:
+                conn.execute(text(
+                    "ALTER TABLE time_entries ADD COLUMN idle_seconds INTEGER DEFAULT 0"
+                ))
+            if "source" not in time_cols:
+                conn.execute(text(
+                    "ALTER TABLE time_entries ADD COLUMN source VARCHAR DEFAULT 'timer'"
+                ))
+            conn.execute(text(
+                "UPDATE time_entries SET status = 'stopped' "
+                "WHERE ended_at IS NOT NULL AND (status IS NULL OR status = 'running')"
+            ))
+            conn.execute(text(
+                "UPDATE time_entries SET resumed_at = started_at "
+                "WHERE ended_at IS NULL AND resumed_at IS NULL"
+            ))
+
     if "space_members" in tables:
         sm_cols = {c["name"] for c in insp.get_columns("space_members")}
         with engine.begin() as conn:

@@ -68,6 +68,18 @@ let GLOBAL_TIMER_INTERVAL = null;
 let NOTIFICATION_POLL_INTERVAL = null;
 let NOTIFICATIONS_INITIALIZED = false;
 const NOTIFICATION_IDS_SEEN = new Set();
+let NOTIFICATION_FILTER = 'all';
+let NOTIFICATION_PREFS = { default: 'inapp', types: {} };
+const BASE_TITLE = document.title;
+const NOTIFICATION_TYPES = [
+  ['assignment', 'Atribuições'],
+  ['comment', 'Comentários e menções'],
+  ['deadline_tomorrow', 'Prazos próximos'],
+  ['deadline_overdue', 'Prazos vencidos'],
+];
+let IDLE_LAST_INTERACTION = Date.now();
+let IDLE_WARNING_SHOWN = false;
+const IDLE_LIMIT_MS = 15 * 60 * 1000;
 let TASK_EDIT = null;
 let TASK_CACHE = {};
 let draggedTaskId = null;
@@ -801,56 +813,168 @@ async function salvarFiltroAtual() {
   }
 }
 
+function iconeNotificacao(tipo) {
+  let icone = '🔔';
+  if (tipo === 'assignment') icone = '📌';
+  else if (tipo === 'comment') icone = '💬';
+  else if (tipo === 'deadline_tomorrow') icone = '📅';
+  else if (tipo === 'deadline_overdue') icone = '⏰';
+  return icone;
+}
+
 function renderNotificacoes() {
   const lista = $('notificationList');
   const contador = $('notificationCount');
-  if (!lista || !contador) return;
-  const naoLidas = NOTIFICATIONS.filter(item => !item.read).length;
-  contador.textContent = naoLidas ? String(naoLidas) : '';
-  contador.hidden = naoLidas === 0;
-  if (!NOTIFICATIONS.length) {
-    lista.innerHTML = '<div class="empty">Nenhuma notificação.</div>';
-  } else {
-    lista.innerHTML = NOTIFICATIONS.map(item => {
-      const payload = item.payload || {};
-      const mensagem = payload.message || payload.title || 'Atualização em um projeto.';
-      return '<button type="button" class="notification-item' + (item.read ? '' : ' unread') + '" data-notification-id="' + item.id + '" data-task-id="' + (payload.task_id || '') + '">' +
-        esc(mensagem) + '<small>' + fmtDataHora(item.created_at) + '</small></button>';
-    }).join('');
+  if (lista && contador) {
+    const naoLidas = NOTIFICATIONS.filter(item => !item.read).length;
+    contador.hidden = naoLidas === 0;
+    if (naoLidas > 0) {
+      contador.textContent = String(naoLidas);
+      document.title = '(' + naoLidas + ') ' + BASE_TITLE;
+    } else {
+      contador.textContent = '';
+      document.title = BASE_TITLE;
+    }
+    document.querySelectorAll('[data-notification-filter]').forEach(botao => {
+      const ativo = botao.dataset.notificationFilter === NOTIFICATION_FILTER;
+      botao.classList.toggle('active', ativo);
+    });
+
+    let visiveis = NOTIFICATIONS;
+    if (NOTIFICATION_FILTER === 'unread') {
+      visiveis = NOTIFICATIONS.filter(item => !item.read);
+    }
+    let conteudo = '<div class="empty">Nenhuma notificação por aqui.</div>';
+    if (NOTIFICATION_FILTER === 'unread' && !visiveis.length) {
+      conteudo = '<div class="empty">Nenhuma notificação não lida.</div>';
+    }
+    if (visiveis.length) {
+      conteudo = visiveis.map(item => {
+        const payload = item.payload || {};
+        const mensagem = payload.message || payload.title || 'Atualização em um projeto.';
+        const partes = [];
+        if (payload.actor) partes.push(esc(payload.actor));
+        if (payload.project_title) partes.push(esc(payload.project_title));
+        let meta = '';
+        if (partes.length) meta = '<span class="notification-meta">' + partes.join(' · ') + '</span>';
+        return '<button type="button" class="notification-item' +
+          (item.read ? '' : ' unread') + '" data-notification-id="' + item.id + '">' +
+          '<span class="notification-icone">' + iconeNotificacao(item.type) + '</span>' +
+          '<span class="notification-corpo">' + esc(mensagem) + meta +
+          '<small>' + fmtDataHora(item.created_at) + '</small></span>' +
+          '</button>';
+      }).join('');
+    }
+    lista.innerHTML = conteudo;
   }
 }
 
 async function carregarNotificacoes(mostrarPopup) {
-  if (!USER) return;
-  const r = await api(base() + '/notifications');
-  if (r.ok && Array.isArray(r.data)) {
-    const novas = [];
-    r.data.forEach(item => {
-      if (!NOTIFICATION_IDS_SEEN.has(item.id)) {
-        NOTIFICATION_IDS_SEEN.add(item.id);
-        if (NOTIFICATIONS_INITIALIZED && !item.read) novas.push(item);
+  if (USER) {
+    let url = base() + '/notifications';
+    if (NOTIFICATION_FILTER === 'unread') url += '?unread_only=1';
+    const r = await api(url);
+    if (r.ok && Array.isArray(r.data)) {
+      const novas = [];
+      r.data.forEach(item => {
+        if (!NOTIFICATION_IDS_SEEN.has(item.id)) {
+          NOTIFICATION_IDS_SEEN.add(item.id);
+          if (NOTIFICATIONS_INITIALIZED && !item.read) novas.push(item);
+        }
+      });
+      NOTIFICATIONS = r.data;
+      renderNotificacoes();
+      if (mostrarPopup && novas.length) {
+        const ultima = novas[0];
+        const payload = ultima.payload || {};
+        const mensagem = payload.message || payload.title || 'Você recebeu uma nova notificação.';
+        window.setTimeout(() => toast('🔔 ' + mensagem), 1800);
       }
-    });
-    NOTIFICATIONS = r.data;
-    renderNotificacoes();
-    if (mostrarPopup && novas.length) {
-      const ultima = novas[0];
-      const payload = ultima.payload || {};
-      const mensagem = payload.message || payload.title || 'Você recebeu uma nova notificação.';
-      window.setTimeout(() => toast('🔔 ' + mensagem), 1800);
+      NOTIFICATIONS_INITIALIZED = true;
     }
-    NOTIFICATIONS_INITIALIZED = true;
+  }
+}
+
+function abrirDestinoNotificacao(payload) {
+  let destino = '';
+  if (payload && payload.task_id) destino = 'task';
+  else if (payload && payload.project_id) destino = 'project';
+  else if (payload && payload.team_id) destino = 'team';
+
+  if (destino === 'task') {
+    abrirTarefa(Number(payload.task_id));
+  } else if (destino === 'project') {
+    currentProjectId = Number(payload.project_id);
+    ULTIMO_PROJETO_CARREGADO = null;
+    carregarProjeto();
+  } else if (destino === 'team') {
+    window.location.href = '/workspace/' + encodeURIComponent(WS) + '/escala';
+  } else {
+    toast('Esta notificação não tem um destino disponível.', true);
   }
 }
 
 async function abrirNotificacao(item) {
-  const r = await api(base() + '/notifications/' + item.id + '/read', { method: 'POST' });
-  if (r.ok) item.read = true;
-  renderNotificacoes();
-  const painel = $('notificationPanel');
-  if (painel) painel.hidden = true;
-  const taskId = item.payload && item.payload.task_id;
-  if (taskId) abrirTarefa(Number(taskId));
+  if (item) {
+    const r = await api(
+      base() + '/notifications/' + item.id + '/read', { method: 'POST' }
+    );
+    if (r.ok) item.read = true;
+    renderNotificacoes();
+    const painel = $('notificationPanel');
+    if (painel) painel.hidden = true;
+    abrirDestinoNotificacao(item.payload);
+  }
+}
+
+async function abrirPreferenciasNotificacoes() {
+  const r = await api(base() + '/notifications/preferences');
+  if (!r.ok || !r.data) {
+    toast('Não foi possível carregar as preferências.', true);
+  } else {
+    NOTIFICATION_PREFS = r.data;
+    const select = $('notifPrefDefault');
+    if (select) select.value = NOTIFICATION_PREFS.default || 'inapp';
+    const tipos = $('notifPrefTypes');
+    if (tipos) {
+      tipos.innerHTML = NOTIFICATION_TYPES.map(item => {
+        const atual = NOTIFICATION_PREFS.types[item[0]] || NOTIFICATION_PREFS.default || 'inapp';
+        let opcoes = '';
+        [['inapp', 'Site'], ['email', 'E-mail'], ['ambos', 'Site e e-mail'], ['off', 'Desativado']].forEach(opcao => {
+          let selecionado = '';
+          if (opcao[0] === atual) selecionado = ' selected';
+          opcoes += '<option value="' + opcao[0] + '"' + selecionado + '>' + opcao[1] + '</option>';
+        });
+        return '<label class="field">' + esc(item[1]) +
+          '<select data-notif-tipo="' + item[0] + '">' + opcoes + '</select></label>';
+      }).join('');
+    }
+    const overlay = $('notificationPrefsOverlay');
+    if (overlay) overlay.hidden = false;
+  }
+}
+
+async function salvarPreferenciasNotificacoes() {
+  const tipos = {};
+  document.querySelectorAll('[data-notif-tipo]').forEach(select => {
+    tipos[select.dataset.notifTipo] = select.value;
+  });
+  const padrao = $('notifPrefDefault');
+  const dados = {
+    default: padrao ? padrao.value : 'inapp',
+    types: tipos,
+  };
+  const r = await api(base() + '/notifications/preferences', {
+    method: 'PUT', headers: JSONHDR, body: JSON.stringify(dados),
+  });
+  if (!r.ok) {
+    toast((r.data && r.data.erro) || 'Não foi possível salvar as preferências.', true);
+  } else {
+    NOTIFICATION_PREFS = r.data;
+    const overlay = $('notificationPrefsOverlay');
+    if (overlay) overlay.hidden = true;
+    toast('Preferências salvas.');
+  }
 }
 
 function formatarDuracaoGlobal(segundos) {
@@ -3607,14 +3731,48 @@ function bindEvents() {
       notificationPanel.hidden = true;
       notifications.setAttribute('aria-expanded', 'false');
     });
+    document.querySelectorAll('[data-notification-filter]').forEach(botao => {
+      botao.addEventListener('click', async () => {
+        NOTIFICATION_FILTER = botao.dataset.notificationFilter;
+        await carregarNotificacoes(false);
+      });
+    });
+    const readAll = $('btnReadAllNotifications');
+    if (readAll) readAll.addEventListener('click', async () => {
+      const r = await api(base() + '/notifications/read-all', { method: 'POST' });
+      if (!r.ok) toast('Não foi possível marcar as notificações como lidas.', true);
+      else {
+        toast(r.data && r.data.updated ? r.data.updated + ' notificação(ões) marcada(s) como lidas.' : 'Nada para marcar como lido.');
+        await carregarNotificacoes(false);
+      }
+    });
+    const openPrefs = $('btnNotificationPrefs');
+    if (openPrefs) openPrefs.addEventListener('click', abrirPreferenciasNotificacoes);
+    const closePrefs = $('notifPrefClose');
+    if (closePrefs) closePrefs.addEventListener('click', () => {
+      const overlay = $('notificationPrefsOverlay');
+      if (overlay) overlay.hidden = true;
+    });
+    const cancelPrefs = $('notifPrefCancel');
+    if (cancelPrefs) cancelPrefs.addEventListener('click', () => {
+      const overlay = $('notificationPrefsOverlay');
+      if (overlay) overlay.hidden = true;
+    });
+    const savePrefs = $('notifPrefSave');
+    if (savePrefs) savePrefs.addEventListener('click', salvarPreferenciasNotificacoes);
+
     const clearNotifications = $('btnClearNotifications');
     if (clearNotifications) clearNotifications.addEventListener('click', async () => {
-      const r = await api(base() + '/notifications', { method: 'DELETE' });
-      if (!r.ok) toast('Não foi possível limpar as notificações.', true);
-      else {
-        NOTIFICATIONS = [];
-        renderNotificacoes();
-        toast('Notificações limpas.');
+      const confirmado = window.confirm('Apagar todas as notificações? Esta ação não pode ser desfeita.');
+      if (confirmado) {
+        const r = await api(base() + '/notifications', { method: 'DELETE' });
+        if (!r.ok) toast('Não foi possível limpar as notificações.', true);
+        else {
+          NOTIFICATIONS = [];
+          NOTIFICATION_IDS_SEEN.clear();
+          renderNotificacoes();
+          toast('Notificações limpas.');
+        }
       }
     });
     $('notificationList').addEventListener('click', e => {
@@ -3694,7 +3852,18 @@ function init() {
   carregarFiltrosSalvos();
   carregarNotificacoes(false);
   if (USER) {
-    NOTIFICATION_POLL_INTERVAL = setInterval(() => carregarNotificacoes(true), 15000);
+    NOTIFICATION_POLL_INTERVAL = setInterval(() => {
+      if (!document.hidden) carregarNotificacoes(true);
+    }, 15000);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) carregarNotificacoes(true);
+    });
+    ['click', 'keydown', 'mousemove', 'touchstart'].forEach(evento => {
+      document.addEventListener(evento, () => {
+        IDLE_LAST_INTERACTION = Date.now();
+        IDLE_WARNING_SHOWN = false;
+      }, { passive: true });
+    });
   }
   if (currentProjectId) {
     carregarProjeto();

@@ -794,12 +794,44 @@
   <div class="notification-panel-head">
     <strong>Notificações</strong>
     <div style="display:flex;align-items:center;gap:4px;">
+      <button class="btn btn-sm btn-ghost" id="btnNotificationPrefs">Preferências</button>
       <button class="btn btn-sm btn-ghost" id="btnClearNotifications">Limpar</button>
       <button class="icon-btn" id="btnCloseNotifications" aria-label="Fechar notificações">×</button>
     </div>
   </div>
+  <div class="notification-tabs" style="display:flex;gap:4px;padding:8px 10px 0;">
+    <button type="button" class="tab active" data-notification-filter="all">Todas</button>
+    <button type="button" class="tab" data-notification-filter="unread">Não lidas</button>
+    <button type="button" class="btn btn-sm btn-ghost" id="btnReadAllNotifications" style="margin-left:auto;">Marcar todas como lidas</button>
+  </div>
   <div id="notificationList" class="notification-list">
     <div class="empty">Carregando notificações...</div>
+  </div>
+</div>
+{% endif %}
+
+{% if user %}
+<div class="overlay" id="notificationPrefsOverlay" hidden>
+  <div class="modal" style="width:min(480px,100%);" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <h2>Preferências de notificação</h2>
+      <button class="icon-btn" id="notifPrefClose" aria-label="Fechar preferências">×</button>
+    </div>
+    <div class="modal-body">
+      <label class="field">Padrão
+        <select id="notifPrefDefault">
+          <option value="inapp">Somente no site</option>
+          <option value="email">Somente e-mail</option>
+          <option value="ambos">Site e e-mail</option>
+          <option value="off">Desativado</option>
+        </select>
+      </label>
+      <div id="notifPrefTypes"></div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn" id="notifPrefCancel">Cancelar</button>
+      <button class="btn btn-primary" id="notifPrefSave">Salvar preferências</button>
+    </div>
   </div>
 </div>
 {% endif %}
@@ -810,10 +842,59 @@
   <select id="globalTimerTask" aria-label="Selecionar tarefa"></select>
   <input id="globalTimerDescription" placeholder="O que você está fazendo?" aria-label="Descrição do trabalho">
   <div class="timer-display" id="globalTimerDisplay">00:00:00</div>
+  <div class="timer-idle-banner" id="timerIdleBanner" hidden>
+    <span>Você está sem interação há alguns minutos.</span>
+    <button class="btn btn-sm" id="btnTimerIdleKeep">Continuar</button>
+    <button class="btn btn-sm btn-danger" id="btnTimerIdleDiscard">Descartar tempo parado</button>
+  </div>
   <div class="timer-actions">
     <button class="btn btn-sm" id="btnGlobalTimerClose">Fechar</button>
     <button class="btn btn-primary btn-sm" id="btnGlobalTimerStart">Iniciar</button>
+    <button class="btn btn-sm" id="btnGlobalTimerPause" hidden>Pausar</button>
+    <button class="btn btn-sm" id="btnGlobalTimerResume" hidden>Retomar</button>
     <button class="btn btn-danger btn-sm" id="btnGlobalTimerStop" hidden>Parar</button>
+  </div>
+  <div class="timer-actions">
+    <button class="btn btn-sm btn-ghost" id="btnGlobalTimerManual">Lançar tempo</button>
+    <button class="btn btn-sm btn-ghost" id="btnGlobalTimerTimesheet">Timesheet</button>
+  </div>
+</div>
+
+<div class="overlay" id="timerManualOverlay" hidden>
+  <div class="modal" style="width:min(460px,100%);" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <h2>Lançar tempo manualmente</h2>
+      <button class="icon-btn" id="timerManualClose" aria-label="Fechar">×</button>
+    </div>
+    <div class="modal-body">
+      <label class="field">Tarefa<select id="timerManualTask"></select></label>
+      <label class="field">Data<input type="date" id="timerManualDate"></label>
+      <label class="field">Duração (minutos)<input type="number" id="timerManualMinutes" min="1" step="1" placeholder="60"></label>
+      <label class="field">Descrição<input id="timerManualDescription" placeholder="O que foi feito?"></label>
+    </div>
+    <div class="modal-actions">
+      <button class="btn" id="timerManualCancel">Cancelar</button>
+      <button class="btn btn-primary" id="timerManualSave">Lançar tempo</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="timesheetOverlay" hidden>
+  <div class="modal" style="width:min(880px,100%);" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <h2>Timesheet semanal</h2>
+      <button class="icon-btn" id="timesheetClose" aria-label="Fechar">×</button>
+    </div>
+    <div class="modal-body">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;">
+        <label class="field">De<input type="date" id="timesheetStart"></label>
+        <label class="field">Até<input type="date" id="timesheetEnd"></label>
+        <label class="field">Pessoa<select id="timesheetUser"></select></label>
+        <button class="btn btn-sm" id="timesheetFilter">Filtrar</button>
+        <button class="btn btn-sm btn-primary" id="timesheetExport">Exportar CSV</button>
+      </div>
+      <div id="timesheetTable" style="overflow-x:auto;margin-top:12px;"></div>
+    </div>
   </div>
 </div>
 {% elif debug %}

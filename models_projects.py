@@ -501,7 +501,36 @@ class Notification(Base):
     type: Mapped[str] = mapped_column(default="info")
     payload: Mapped[str] = mapped_column(default="{}")
     read_at: Mapped[str] = mapped_column(nullable=True)
+    dedupe_key: Mapped[str] = mapped_column(nullable=True, index=True)
     created_at: Mapped[str] = mapped_column(default=_agora)
+
+
+class NotificationPreference(Base):
+    """Preferência de canal por tipo de notificação.
+
+    ``tipo == '*'`` guarda o padrão do workspace para o usuário. ``canal``
+    nulo nessa linha significa "sem sobrescrita" (usado apenas para registrar
+    a última verificação de prazos).
+    """
+
+    __tablename__ = "notification_preferences"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id", "user_id", "tipo",
+            name="uq_notification_pref_ws_user_tipo",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    workspace_id: Mapped[int] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True, nullable=False
+    )
+    tipo: Mapped[str] = mapped_column(default="*", nullable=False)
+    canal: Mapped[str] = mapped_column(nullable=True, default="inapp")
+    last_deadline_check: Mapped[str] = mapped_column(nullable=True)
 
 
 class AutomationRule(Base):
@@ -567,6 +596,11 @@ class TimeEntry(Base):
     ended_at: Mapped[str] = mapped_column(nullable=True)
     duration_seconds: Mapped[int] = mapped_column(default=0)
     description: Mapped[str] = mapped_column(default="")
+    status: Mapped[str] = mapped_column(default="running")  # running|paused|stopped
+    accumulated_seconds: Mapped[int] = mapped_column(default=0)
+    resumed_at: Mapped[str] = mapped_column(nullable=True)
+    idle_seconds: Mapped[int] = mapped_column(default=0)
+    source: Mapped[str] = mapped_column(default="timer")  # timer|manual
 
     def to_dict(self):
         return {
@@ -577,4 +611,9 @@ class TimeEntry(Base):
             "ended_at": self.ended_at,
             "duration_seconds": self.duration_seconds,
             "description": self.description,
+            "status": self.status or "running",
+            "accumulated_seconds": int(self.accumulated_seconds or 0),
+            "resumed_at": self.resumed_at,
+            "idle_seconds": int(self.idle_seconds or 0),
+            "source": self.source or "timer",
         }

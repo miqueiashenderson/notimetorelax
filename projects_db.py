@@ -23,6 +23,7 @@ from models_projects import (
     Comment,
     Label,
     Notification,
+    NotificationPreference,
     Project,
     ProjectColumn,
     ProjectMember,
@@ -139,16 +140,59 @@ def _registrar_atividade(
     )
 
 
-def _notificar(sess, workspace_id: int, user_id, tipo: str, payload):
-    if user_id:
-        sess.add(
-            Notification(
-                workspace_id=workspace_id,
-                user_id=user_id,
-                type=tipo,
-                payload=json.dumps(payload or {}, ensure_ascii=False),
-            )
+CANAIS_NOTIFICACAO = ("inapp", "email", "ambos", "off")
+
+
+def _preferencia_canal(sess, workspace_id: int, user_id, tipo: str) -> str:
+    resultado = "ambos" if tipo == "assignment" else "inapp"
+    especifica = (
+        sess.query(NotificationPreference)
+        .filter_by(workspace_id=workspace_id, user_id=user_id, tipo=tipo)
+        .first()
+    )
+    if especifica and especifica.canal in CANAIS_NOTIFICACAO:
+        resultado = especifica.canal
+    else:
+        geral = (
+            sess.query(NotificationPreference)
+            .filter_by(workspace_id=workspace_id, user_id=user_id, tipo="*")
+            .first()
         )
+        if geral and geral.canal in CANAIS_NOTIFICACAO:
+            resultado = geral.canal
+    return resultado
+
+
+def _canal_permitido(sess, workspace_id: int, user_id, tipo: str, canal: str) -> bool:
+    preferencia = _preferencia_canal(sess, workspace_id, user_id, tipo)
+    return preferencia == "ambos" or preferencia == canal
+
+
+def _notificar(sess, workspace_id: int, user_id, tipo: str, payload, dedupe_key=None):
+    """Cria a notificação respeitando a preferência de canal do destinatário."""
+    if user_id and _canal_permitido(sess, workspace_id, user_id, tipo, "inapp"):
+        duplicada = False
+        if dedupe_key:
+            duplicada = (
+                sess.query(Notification.id)
+                .filter_by(
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    dedupe_key=dedupe_key,
+                )
+                .first()
+                is not None
+            )
+        if not duplicada:
+            sess.add(
+                Notification(
+                    workspace_id=workspace_id,
+                    user_id=user_id,
+                    type=tipo,
+                    payload=json.dumps(payload or {}, ensure_ascii=False),
+                    dedupe_key=dedupe_key,
+                )
+            )
 
 
 def _membros_do_time(sess, team_id: int):
@@ -1680,7 +1724,27 @@ def _proxima_posicao(sess, project_id: int, column_id):
     return (ultima or 0) + POSITION_STEP
 
 
-def _notificar_responsavel(sess, workspace_id, tarefa, titulo, tipo, membros=None):
+def _payload_notificacao(sess, tarefa, titulo, actor_user_id=None):
+    payload = {
+        "task_id": tarefa.id,
+        "title": tarefa.title,
+        "message": titulo,
+    }
+    projeto = sess.query(Project).filter_by(id=tarefa.project_id).first()
+    if projeto:
+        payload["project_id"] = projeto.id
+        payload["project_title"] = projeto.name
+    if actor_user_id:
+        ator = sess.query(User).filter_by(id=actor_user_id).first()
+        if ator:
+            payload["actor"] = ator.google_name or ator.google_email or "Alguém"
+    return payload
+
+
+def _notificar_responsavel(
+    sess, workspace_id, tarefa, titulo, tipo, membros=None, actor_user_id=None
+):
+    payload = _payload_notificacao(sess, tarefa, titulo, actor_user_id)
     if membros is None:
         ids = _ids_membros_responsaveis(sess, tarefa)
         membros = (
@@ -1689,33 +1753,46 @@ def _notificar_responsavel(sess, workspace_id, tarefa, titulo, tipo, membros=Non
     if membros:
         for membro in membros:
             if membro.user_id:
-                _notificar(
-                    sess, workspace_id, membro.user_id, tipo,
-                    {"task_id": tarefa.id, "title": tarefa.title, "message": titulo},
-                )
+                _notificar(sess, workspace_id, membro.user_id, tipo, payload)
     elif tarefa.assignee_team_id:
         for (user_id,) in _membros_do_time(sess, tarefa.assignee_team_id):
             if user_id:
-                _notificar(
-                    sess, workspace_id, user_id, tipo,
-                    {"task_id": tarefa.id, "title": tarefa.title, "message": titulo},
-                )
+                _notificar(sess, workspace_id, user_id, tipo, payload)
 
 
-def _emails_do_responsavel(sess, tarefa) -> list[str]:
-    """Obtém os e-mails de todos os responsáveis individuais ou da equipe."""
-    emails = []
+def _usuarios_do_responsavel(sess, tarefa) -> set[int]:
+    """Ids de usuário dos responsáveis individuais ou da equipe da tarefa."""
+    usuarios = set()
     ids = _ids_membros_responsaveis(sess, tarefa)
     if ids:
         rows = (
+            sess.query(Member.user_id)
+            .filter(Member.id.in_(ids), Member.user_id.isnot(None))
+            .all()
+        )
+        for (user_id,) in rows:
+            usuarios.add(user_id)
+    elif tarefa.assignee_team_id:
+        for (user_id,) in _membros_do_time(sess, tarefa.assignee_team_id):
+            usuarios.add(user_id)
+    return usuarios
+
+
+def _emails_do_responsavel(sess, tarefa, user_ids=None) -> list[str]:
+    """Obtém os e-mails dos responsáveis, opcionalmente filtrados por usuário."""
+    emails = []
+    ids = _ids_membros_responsaveis(sess, tarefa)
+    if ids:
+        consulta = (
             sess.query(User.google_email)
             .join(Member, Member.user_id == User.id)
             .filter(Member.id.in_(ids), User.google_email.isnot(None))
-            .all()
         )
-        emails = [row[0] for row in rows if row[0]]
+        if user_ids is not None:
+            consulta = consulta.filter(Member.user_id.in_(user_ids))
+        emails = [row[0] for row in consulta.all() if row[0]]
     elif tarefa.assignee_team_id:
-        rows = (
+        consulta = (
             sess.query(User.google_email)
             .join(Member, Member.user_id == User.id)
             .join(TeamMember, TeamMember.member_id == Member.id)
@@ -1723,21 +1800,29 @@ def _emails_do_responsavel(sess, tarefa) -> list[str]:
                 TeamMember.team_id == tarefa.assignee_team_id,
                 User.google_email.isnot(None),
             )
-            .all()
         )
-        emails = [row[0] for row in rows if row[0]]
+        if user_ids is not None:
+            consulta = consulta.filter(Member.user_id.in_(user_ids))
+        emails = [row[0] for row in consulta.all() if row[0]]
     return list(dict.fromkeys(emails))
 
 
 def _notificar_email_atribuicao(sess, tarefa, workspace_url: str = ""):
-    emails = _emails_do_responsavel(sess, tarefa)
-    if emails:
-        projeto = sess.query(Project).filter_by(id=tarefa.project_id).first()
+    projeto = sess.query(Project).filter_by(id=tarefa.project_id).first()
+    permitidos = set()
+    if projeto:
+        for user_id in _usuarios_do_responsavel(sess, tarefa):
+            if _canal_permitido(
+                sess, projeto.workspace_id, user_id, "assignment", "email"
+            ):
+                permitidos.add(user_id)
+    emails = _emails_do_responsavel(sess, tarefa, user_ids=permitidos)
+    if emails and projeto:
         notify_task_assigned(
             emails,
             tarefa.title,
             tarefa.description or "",
-            projeto.name if projeto else "",
+            projeto.name,
             workspace_url,
         )
 
@@ -1849,6 +1934,7 @@ def create_task(project_id: int, workspace_id: int, data: dict, actor_user_id=No
         _notificar_responsavel(
             sess, workspace_id, tarefa, f"Você recebeu a tarefa “{tarefa.title}”.", "assignment",
             membros=membros_multi if usar_multi else None,
+            actor_user_id=actor_user_id,
         )
         sess.commit()
         sess.refresh(tarefa)
@@ -2311,7 +2397,7 @@ def update_task(task_id: int, workspace_id: int, data: dict, actor_user_id=None)
             _notificar_responsavel(
                 sess, workspace_id, tarefa,
                 f"A tarefa “{tarefa.title}” foi atribuída a você.", "assignment",
-                membros=membros_multi,
+                membros=membros_multi, actor_user_id=actor_user_id,
             )
             atribuido_depois = (tuple(m.id for m in membros_multi), None)
             enviar_email_atribuicao = atribuido_depois != atribuido_antes
@@ -2331,6 +2417,7 @@ def update_task(task_id: int, workspace_id: int, data: dict, actor_user_id=None)
             _notificar_responsavel(
                 sess, workspace_id, tarefa,
                 f"A tarefa “{tarefa.title}” foi atribuída a você.", "assignment",
+                actor_user_id=actor_user_id,
             )
             atribuido_depois = (tuple(_ids_membros_responsaveis(sess, tarefa)), tarefa.assignee_team_id)
             enviar_email_atribuicao = atribuido_depois != atribuido_antes
@@ -2514,15 +2601,11 @@ def add_comment(task_id: int, workspace_id: int, body: str, actor_user_id=None):
             destinatarios.add(uid)
         destinatarios.update(_usuarios_mencionados(sess, workspace_id, texto))
         destinatarios.discard(actor_user_id)
+        payload_comentario = _payload_notificacao(
+            sess, tarefa, f"Novo comentário em “{tarefa.title}”.", actor_user_id
+        )
         for uid in destinatarios:
-            _notificar(
-                sess, workspace_id, uid, "comment",
-                {
-                    "task_id": task_id,
-                    "title": tarefa.title,
-                    "message": f"Novo comentário em “{tarefa.title}”.",
-                },
-            )
+            _notificar(sess, workspace_id, uid, "comment", payload_comentario)
         sess.commit()
         sess.refresh(comentario)
         return _comentario_payload(sess, comentario), None
@@ -2926,14 +3009,17 @@ def list_activity(workspace_id: int, project_id=None, limit: int = 50, task_id=N
         return _query(sess)
 
 
-def list_notifications(workspace_id: int, user_id, limit: int = 30):
+def list_notifications(workspace_id: int, user_id, limit: int = 30, unread_only=False):
     if not user_id:
         return []
     with Session(get_engine()) as sess:
+        consulta = sess.query(Notification).filter_by(
+            workspace_id=workspace_id, user_id=user_id
+        )
+        if unread_only:
+            consulta = consulta.filter(Notification.read_at.is_(None))
         linhas = (
-            sess.query(Notification)
-            .filter_by(workspace_id=workspace_id, user_id=user_id)
-            .order_by(Notification.created_at.desc(), Notification.id.desc())
+            consulta.order_by(Notification.created_at.desc(), Notification.id.desc())
             .limit(max(1, min(int(limit or 30), 100)))
             .all()
         )
@@ -2951,6 +3037,182 @@ def list_notifications(workspace_id: int, user_id, limit: int = 30):
                 "created_at": item.created_at,
             })
         return saida
+
+
+def mark_all_notifications_read(workspace_id: int, user_id) -> int:
+    total = 0
+    if user_id:
+        with Session(get_engine()) as sess:
+            agora = _agora()
+            linhas = (
+                sess.query(Notification)
+                .filter_by(workspace_id=workspace_id, user_id=user_id, read_at=None)
+                .all()
+            )
+            for item in linhas:
+                item.read_at = agora
+            total = len(linhas)
+            if total:
+                sess.commit()
+    return int(total)
+
+
+def delete_notification(notification_id: int, workspace_id: int, user_id) -> bool:
+    removido = False
+    if user_id:
+        with Session(get_engine()) as sess:
+            item = sess.query(Notification).filter_by(
+                id=notification_id, workspace_id=workspace_id, user_id=user_id
+            ).first()
+            if item:
+                sess.delete(item)
+                sess.commit()
+                removido = True
+    return removido
+
+
+def get_notification_preferences(workspace_id: int, user_id) -> dict:
+    resultado = {"default": "inapp", "types": {}, "last_deadline_check": None}
+    if user_id:
+        with Session(get_engine()) as sess:
+            linhas = (
+                sess.query(NotificationPreference)
+                .filter_by(workspace_id=workspace_id, user_id=user_id)
+                .all()
+            )
+            for linha in linhas:
+                if linha.tipo == "*":
+                    if linha.canal in CANAIS_NOTIFICACAO:
+                        resultado["default"] = linha.canal
+                    resultado["last_deadline_check"] = linha.last_deadline_check
+                elif linha.canal in CANAIS_NOTIFICACAO:
+                    resultado["types"][linha.tipo] = linha.canal
+    return resultado
+
+
+def save_notification_preferences(workspace_id: int, user_id, data: dict) -> dict:
+    if user_id:
+        with Session(get_engine()) as sess:
+            padrao = data.get("default")
+            if padrao in CANAIS_NOTIFICACAO:
+                linha = (
+                    sess.query(NotificationPreference)
+                    .filter_by(workspace_id=workspace_id, user_id=user_id, tipo="*")
+                    .first()
+                )
+                if not linha:
+                    sess.add(NotificationPreference(
+                        workspace_id=workspace_id, user_id=user_id,
+                        tipo="*", canal=padrao,
+                    ))
+                else:
+                    linha.canal = padrao
+            tipos = data.get("types")
+            if isinstance(tipos, dict):
+                for tipo, canal in tipos.items():
+                    valido = (
+                        isinstance(tipo, str) and bool(tipo)
+                        and len(tipo) <= 40 and canal in CANAIS_NOTIFICACAO
+                    )
+                    if valido:
+                        linha = (
+                            sess.query(NotificationPreference)
+                            .filter_by(
+                                workspace_id=workspace_id, user_id=user_id, tipo=tipo
+                            )
+                            .first()
+                        )
+                        if not linha:
+                            sess.add(NotificationPreference(
+                                workspace_id=workspace_id, user_id=user_id,
+                                tipo=tipo, canal=canal,
+                            ))
+                        else:
+                            linha.canal = canal
+            sess.commit()
+    return get_notification_preferences(workspace_id, user_id)
+
+
+def checar_prazos(workspace_id: int, user_id):
+    """Cria alertas de prazo no máximo uma vez por dia, sem job em memória."""
+    if user_id:
+        with Session(get_engine()) as sess:
+            hoje = datetime.now(timezone.utc).date()
+            geral = (
+                sess.query(NotificationPreference)
+                .filter_by(workspace_id=workspace_id, user_id=user_id, tipo="*")
+                .first()
+            )
+            if not geral:
+                geral = NotificationPreference(
+                    workspace_id=workspace_id, user_id=user_id, tipo="*", canal=None
+                )
+                sess.add(geral)
+            ultima = geral.last_deadline_check
+            ja_verificado = bool(
+                ultima and len(ultima) >= 10 and ultima[:10] == hoje.isoformat()
+            )
+            if not ja_verificado:
+                membros = [
+                    row[0]
+                    for row in sess.query(Member.id).filter(
+                        Member.workspace_id == workspace_id, Member.user_id == user_id
+                    ).all()
+                ]
+                equipes = [
+                    row[0]
+                    for row in sess.query(TeamMember.team_id)
+                    .join(Member, TeamMember.member_id == Member.id)
+                    .filter(
+                        Member.workspace_id == workspace_id, Member.user_id == user_id
+                    )
+                    .all()
+                ]
+                amanha = (hoje + timedelta(days=1)).isoformat()
+                tarefas = (
+                    sess.query(Task, Project)
+                    .join(Project, Task.project_id == Project.id)
+                    .filter(
+                        Project.workspace_id == workspace_id,
+                        Task.archived_at.is_(None),
+                        Task.completed_at.is_(None),
+                        Task.due_date.isnot(None),
+                        Task.due_date <= amanha,
+                    )
+                    .all()
+                )
+                for tarefa, projeto in tarefas:
+                    responsaveis = set(_ids_membros_responsaveis(sess, tarefa))
+                    eh_responsavel = bool(responsaveis.intersection(membros))
+                    if not eh_responsavel and tarefa.assignee_team_id in equipes:
+                        eh_responsavel = True
+                    if eh_responsavel:
+                        vencimento = tarefa.due_date[:10]
+                        tipo = "deadline_tomorrow"
+                        mensagem = f"A tarefa “{tarefa.title}” vence amanhã."
+                        if vencimento < hoje.isoformat():
+                            tipo = "deadline_overdue"
+                            mensagem = (
+                                f"A tarefa “{tarefa.title}” venceu em "
+                                + str(_data_iso(vencimento)) + "."
+                            )
+                        payload = {
+                            "task_id": tarefa.id,
+                            "project_id": projeto.id,
+                            "project_title": projeto.name,
+                            "title": tarefa.title,
+                            "due_date": vencimento,
+                            "message": mensagem,
+                        }
+                        _notificar(
+                            sess, workspace_id, user_id, tipo, payload,
+                            dedupe_key=(
+                                "prazo:" + str(tarefa.id) + ":" + tipo + ":"
+                                + vencimento
+                            ),
+                        )
+                geral.last_deadline_check = hoje.isoformat()
+                sess.commit()
 
 
 def mark_notification_read(notification_id: int, workspace_id: int, user_id):
