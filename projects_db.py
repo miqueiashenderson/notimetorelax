@@ -3998,10 +3998,16 @@ def start_time_entry(task_id: int, workspace_id: int, user_id, description: str 
                 if ativo:
                     erro = "Você já tem um cronômetro ativo neste workspace."
                 else:
+                    agora = _agora()
                     entry = TimeEntry(
                         task_id=task_id,
                         user_id=user_id,
                         description=_texto(description, 300),
+                        status="running",
+                        accumulated_seconds=0,
+                        resumed_at=agora,
+                        idle_seconds=0,
+                        source="timer",
                     )
                     sess.add(entry)
                     sess.commit()
@@ -4033,6 +4039,314 @@ def get_active_time_entry(workspace_id: int, user_id):
     return resultado
 
 
+def _segundos_entre(inicio, fim) -> int:
+    total = 0
+    if inicio and fim:
+        try:
+            total = max(
+                0,
+                int(
+                    (
+                        datetime.fromisoformat(fim) - datetime.fromisoformat(inicio)
+                    ).total_seconds()
+                ),
+            )
+        except ValueError:
+            total = 0
+    return total
+
+
+def _total_segundos_entry(entry, agora=None) -> int:
+    fim = agora or _agora()
+    total = int(entry.accumulated_seconds or 0)
+    if (entry.status or "running") == "running" and entry.resumed_at:
+        total += _segundos_entre(entry.resumed_at, fim)
+    return max(0, total - int(entry.idle_seconds or 0))
+
+
+def _time_entry_ativa(sess, workspace_id: int, user_id):
+    return (
+        sess.query(TimeEntry)
+        .join(Task, TimeEntry.task_id == Task.id)
+        .join(Project, Task.project_id == Project.id)
+        .filter(
+            TimeEntry.user_id == user_id,
+            TimeEntry.ended_at.is_(None),
+            Project.workspace_id == workspace_id,
+        )
+        .order_by(TimeEntry.started_at.desc(), TimeEntry.id.desc())
+        .first()
+    )
+
+
+def _time_entry_owned(sess, entry_id: int, workspace_id: int, user_id):
+    return (
+        sess.query(TimeEntry, Task)
+        .join(Task, TimeEntry.task_id == Task.id)
+        .join(Project, Task.project_id == Project.id)
+        .filter(
+            TimeEntry.id == entry_id,
+            TimeEntry.user_id == user_id,
+            Project.workspace_id == workspace_id,
+        )
+        .first()
+    )
+
+
+def _payload_time_entry(sess, entry):
+    dados = entry.to_dict()
+    titulo = sess.query(Task.title).filter_by(id=entry.task_id).scalar()
+    dados["task_title"] = titulo or ""
+    return dados
+
+
+def pause_time_entry(workspace_id: int, user_id):
+    resultado = None
+    erro = None
+    if not user_id:
+        erro = "Faça login com Google para registrar tempo."
+    else:
+        with Session(get_engine()) as sess:
+            entry = _time_entry_ativa(sess, workspace_id, user_id)
+            if not entry:
+                erro = "Não há cronômetro ativo neste workspace."
+            else:
+                agora = _agora()
+                if (entry.status or "running") == "running":
+                    acumulado = int(entry.accumulated_seconds or 0)
+                    acumulado += _segundos_entre(
+                        entry.resumed_at or entry.started_at, agora
+                    )
+                    entry.accumulated_seconds = acumulado
+                    entry.status = "paused"
+                    entry.resumed_at = None
+                sess.commit()
+                sess.refresh(entry)
+                resultado = _payload_time_entry(sess, entry)
+    return resultado, erro
+
+
+def resume_time_entry(workspace_id: int, user_id):
+    resultado = None
+    erro = None
+    if not user_id:
+        erro = "Faça login com Google para registrar tempo."
+    else:
+        with Session(get_engine()) as sess:
+            entry = _time_entry_ativa(sess, workspace_id, user_id)
+            if not entry:
+                erro = "Não há cronômetro pausado neste workspace."
+            else:
+                if (entry.status or "running") == "paused":
+                    entry.status = "running"
+                    entry.resumed_at = _agora()
+                sess.commit()
+                sess.refresh(entry)
+                resultado = _payload_time_entry(sess, entry)
+    return resultado, erro
+
+
+def register_idle_time(workspace_id: int, user_id, seconds):
+    resultado = None
+    erro = None
+    if not user_id:
+        erro = "Faça login com Google para registrar tempo."
+    else:
+        valor = _numero(seconds)
+        if valor is False or valor is None or valor < 0:
+            erro = "Tempo ocioso inválido."
+        else:
+            with Session(get_engine()) as sess:
+                entry = _time_entry_ativa(sess, workspace_id, user_id)
+                if not entry:
+                    erro = "Não há cronômetro ativo neste workspace."
+                else:
+                    limite = _total_segundos_entry(entry) + int(entry.idle_seconds or 0)
+                    entry.idle_seconds = min(int(valor), limite)
+                    sess.commit()
+                    sess.refresh(entry)
+                    resultado = _payload_time_entry(sess, entry)
+    return resultado, erro
+
+
+def _dados_lancamento(data):
+    validado = {"erro": None}
+    dia = _data(data.get("date"))
+    if dia is False:
+        validado["erro"] = "Data inválida (use AAAA-MM-DD)."
+    else:
+        if not dia:
+            dia = datetime.now(timezone.utc).date().isoformat()
+        minutos = _numero(data.get("duration_minutes"))
+        if minutos is False or minutos is None or minutos <= 0 or minutos > 1440:
+            validado["erro"] = "Duração inválida (informe de 1 a 1440 minutos)."
+        else:
+            segundos = int(round(minutos * 60))
+            inicio = datetime.fromisoformat(dia + "T00:00:00+00:00")
+            validado = {
+                "erro": None,
+                "started_at": inicio.isoformat(),
+                "ended_at": (inicio + timedelta(seconds=segundos)).isoformat(),
+                "duration_seconds": segundos,
+                "description": _texto(data.get("description", ""), 300),
+            }
+    return validado
+
+
+def create_manual_time_entry(task_id: int, workspace_id: int, user_id, data):
+    resultado = None
+    erro = None
+    if not user_id:
+        erro = "Faça login com Google para registrar tempo."
+    else:
+        lancamento = _dados_lancamento(data or {})
+        if lancamento["erro"]:
+            erro = lancamento["erro"]
+        else:
+            with Session(get_engine()) as sess:
+                tarefa = _tarefa_com_usuario(sess, task_id, workspace_id)
+                if not tarefa:
+                    erro = "Tarefa não encontrada."
+                else:
+                    entry = TimeEntry(
+                        task_id=task_id,
+                        user_id=user_id,
+                        started_at=lancamento["started_at"],
+                        ended_at=lancamento["ended_at"],
+                        duration_seconds=lancamento["duration_seconds"],
+                        description=lancamento["description"],
+                        status="stopped",
+                        accumulated_seconds=lancamento["duration_seconds"],
+                        resumed_at=None,
+                        idle_seconds=0,
+                        source="manual",
+                    )
+                    sess.add(entry)
+                    sess.flush()
+                    _registrar_atividade(
+                        sess, workspace_id, tarefa.project_id, user_id, "time",
+                        entry.id, "time.created",
+                        {"task_id": task_id, "seconds": entry.duration_seconds},
+                    )
+                    sess.commit()
+                    sess.refresh(entry)
+                    resultado = entry.to_dict()
+    return resultado, erro
+
+
+def update_time_entry(entry_id: int, workspace_id: int, user_id, data):
+    resultado = None
+    erro = None
+    if not user_id:
+        erro = "Faça login com Google para registrar tempo."
+    else:
+        with Session(get_engine()) as sess:
+            linha = _time_entry_owned(sess, entry_id, workspace_id, user_id)
+            if not linha:
+                erro = "Apontamento não encontrado."
+            else:
+                entry, tarefa = linha
+                if entry.ended_at is None:
+                    erro = "Pare o cronômetro antes de editar o apontamento."
+                else:
+                    if "description" in data:
+                        entry.description = _texto(data.get("description", ""), 300)
+                    if "date" in data or "duration_minutes" in data:
+                        minutos = (
+                            int(entry.duration_seconds or 0) / 60
+                            if "duration_minutes" not in data
+                            else data.get("duration_minutes")
+                        )
+                        lancamento = _dados_lancamento({
+                            "date": data.get("date") or entry.started_at[:10],
+                            "duration_minutes": minutos,
+                            "description": entry.description,
+                        })
+                        if lancamento["erro"]:
+                            erro = lancamento["erro"]
+                        else:
+                            entry.started_at = lancamento["started_at"]
+                            entry.ended_at = lancamento["ended_at"]
+                            entry.duration_seconds = lancamento["duration_seconds"]
+                            entry.accumulated_seconds = lancamento["duration_seconds"]
+                    if not erro:
+                        _registrar_atividade(
+                            sess, workspace_id, tarefa.project_id, user_id, "time",
+                            entry.id, "time.updated",
+                            {"task_id": tarefa.id, "seconds": entry.duration_seconds},
+                        )
+                        sess.commit()
+                        sess.refresh(entry)
+                        resultado = entry.to_dict()
+    return resultado, erro
+
+
+def delete_time_entry(entry_id: int, workspace_id: int, user_id) -> bool:
+    removido = False
+    if user_id:
+        with Session(get_engine()) as sess:
+            linha = _time_entry_owned(sess, entry_id, workspace_id, user_id)
+            if linha:
+                entry, tarefa = linha
+                _registrar_atividade(
+                    sess, workspace_id, tarefa.project_id, user_id, "time",
+                    entry.id, "time.deleted",
+                    {"task_id": tarefa.id, "seconds": entry.duration_seconds},
+                )
+                sess.delete(entry)
+                sess.commit()
+                removido = True
+    return removido
+
+
+def list_timesheet(workspace_id: int, user_id, start, end, target_user_id=None):
+    hoje = datetime.now(timezone.utc).date()
+    inicio = _data(start)
+    fim = _data(end)
+    if inicio is False or inicio is None:
+        inicio = (hoje - timedelta(days=hoje.weekday())).isoformat()
+    if fim is False or fim is None:
+        fim = (date.fromisoformat(inicio) + timedelta(days=6)).isoformat()
+    resultado = []
+    with Session(get_engine()) as sess:
+        consulta = (
+            sess.query(TimeEntry, Task, Project, User)
+            .join(Task, TimeEntry.task_id == Task.id)
+            .join(Project, Task.project_id == Project.id)
+            .join(User, TimeEntry.user_id == User.id)
+            .filter(
+                Project.workspace_id == workspace_id,
+                TimeEntry.started_at >= inicio + "T00:00:00",
+                TimeEntry.started_at <= fim + "T23:59:59",
+            )
+        )
+        if target_user_id:
+            consulta = consulta.filter(TimeEntry.user_id == target_user_id)
+        linhas = (
+            consulta.order_by(TimeEntry.started_at.desc(), TimeEntry.id.desc()).all()
+        )
+        for entry, tarefa, projeto, usuario in linhas:
+            segundos = (
+                _total_segundos_entry(entry)
+                if entry.ended_at is None
+                else int(entry.duration_seconds or 0)
+            )
+            resultado.append({
+                "id": entry.id,
+                "date": entry.started_at[:10],
+                "user_id": entry.user_id,
+                "user_name": usuario.google_name or usuario.google_email,
+                "project_id": projeto.id,
+                "project_title": projeto.name,
+                "task_id": tarefa.id,
+                "task_title": tarefa.title,
+                "duration_seconds": segundos,
+                "description": entry.description or "",
+                "source": entry.source or "timer",
+            })
+    return resultado
+
+
 def clear_notifications(workspace_id: int, user_id) -> int:
     total = 0
     if user_id:
@@ -4061,10 +4375,11 @@ def stop_time_entry(task_id: int, workspace_id: int, user_id):
                 erro = "Não há cronômetro ativo nesta tarefa."
             else:
                 ended_at = _agora()
-                inicio = datetime.fromisoformat(entry.started_at)
-                fim = datetime.fromisoformat(ended_at)
                 entry.ended_at = ended_at
-                entry.duration_seconds = max(0, int((fim - inicio).total_seconds()))
+                entry.duration_seconds = _total_segundos_entry(entry, ended_at)
+                entry.accumulated_seconds = entry.duration_seconds
+                entry.status = "stopped"
+                entry.resumed_at = None
                 sess.commit()
                 sess.refresh(entry)
                 resultado = entry.to_dict()

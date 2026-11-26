@@ -1,21 +1,17 @@
 # NoTimeToRelax — Plano de Finalização (PLANO2)
 
-Revisão de **2026-11-24**. Este documento complementa o `docs/PLANO.md` (que data de 2026-11-11 e está parcialmente desatualizado) e registra o que falta para considerar o site pronto para uso/produção.
+Revisão de **2026-11-26**. Este documento complementa o `docs/PLANO.md` (que data de 2026-11-11 e está parcialmente desatualizado) e registra o que falta para considerar o site pronto para uso/produção.
 
 ## 1. Contexto
 
 Estado atual da árvore de trabalho:
 
-- **5 commits locais ainda não enviados** ao `origin/main`:
-  - `9cede49` — gráficos no Início e na aba Métricas (SVG/CSS puro)
-  - `b05c686` — tendência, prazos, WIP, esforço e etiquetas nos dashboards
-  - `4b08b61` — datas em DD/MM/AAAA e painéis reorganizados
-  - `76b2e23` — grade de disponibilidade com cabeçalho e horário fixos
-  - `94bad01` — remoção do botão "Gerenciar" duplicado
-- **369 testes passando**; `node --check` e `py_compile` limpos.
+- Os 5 commits citados na revisão anterior (`9cede49`, `b05c686`, `4b08b61`, `76b2e23`, `94bad01`) e os commits de labels por área, notificações e cronômetro já foram enviados ao `origin/main`.
+- **391 testes passando**; `node --check` e `py_compile` limpos.
 - Início e Métricas reformulados; card de Prioridades refeito; estatística de conclusão duplicada removida do cabeçalho.
 - Grade de disponibilidade com `position: sticky` no cabeçalho e na coluna de horário, destaque de fim de semana e legenda reorganizada.
 - Nomenclatura adotada: **Workspace > Área > Projeto > Tarefa**, **Pessoas do projeto**, **Equipes de escala**.
+- Validação visual no Chromium em 1440 px, 900 px e 390 px: sem overflow horizontal; painel de notificações, cronômetro, modais e timesheet presentes.
 
 Legenda: `[ ]` a fazer · `[x]` feito · `(P0)` bloqueador de go-live · `(P1)` valor alto · `(P2)` acabamento.
 
@@ -25,7 +21,7 @@ Legenda: `[ ]` a fazer · `[x]` feito · `(P0)` bloqueador de go-live · `(P1)` 
 
 Antes de qualquer feature nova, tirar o código do estado "funciona na minha máquina".
 
-- [ ] **(P0)** Fazer push dos 5 commits locais.
+- [x] **(P0)** Fazer push dos commits locais.
 - [ ] **(P0)** Reauditoria curta de segurança e **atualização dos documentos**:
   - `SECURITY_REPORT_2026-11-16.md` marca como aberto o vínculo tarefa↔escala sem autorização, mas o código já chama `_can_manage_team` em `main.py:2568`, `main.py:2580` e `main.py:2605`.
   - `docs/PLANO.md` (2026-11-11) ainda marca como ❌ itens já resolvidos: `.gitignore` cobre `.env.*`, existe CI em `.github/workflows/ci.yml` e `extractor.py` tem `MAX_PDF_PAGES` / `PDF_PARSE_TIMEOUT`.
@@ -56,34 +52,38 @@ Tratar como **levantamento de requisitos**, não como feature.
 
 ### 3.2 Melhoria do sistema de notificação (P1)
 
-**Estado atual:** `Notification` em `models_projects.py:481`; API em `main.py:2672-2695`; polling de 15 s em `static/projetos.js:3646`; renderização em `renderNotificacoes()` (`projetos.js:803`); clique abre a tarefa (`projetos.js:845`); "Limpar" apaga tudo (`projects_db.py:3712`); e-mail disparado apenas na atribuição (`projects_db.py:17`).
+**Estado anterior:** `Notification` em `models_projects.py:481`; API em `main.py:2672-2695`; polling de 15 s em `static/projetos.js:3646`; renderização em `renderNotificacoes()` (`projetos.js:803`); clique abre a tarefa (`projetos.js:845`); "Limpar" apaga tudo (`projects_db.py:3712`); e-mail disparado apenas na atribuição (`projects_db.py:17`).
+
+**Status: implementado em 2026-11-26.**
 
 Na ordem de prioridade:
 
-- [ ] **(P1)** "Marcar todas como lidas" e filtro **não lidas** (hoje só existe "Limpar", que é destrutivo).
-- [ ] **(P1)** Preferências por tipo e canal (in-app / e-mail / ambos).
-- [ ] **(P1)** Notificações mais ricas: ícone por tipo, ator, projeto e **deep link** para tarefa/projeto/escala.
-- [ ] **(P1)** Alertas automáticos de prazo: "vence amanhã", "venceu", lembrete de sprint — hoje não há job.
-- [ ] **(P2)** Deduplicação/agrupamento (várias menções no mesmo comentário viram um item).
-- [ ] **(P2)** Parar o polling quando `document.hidden` e atualizar o badge no título da aba.
+- [x] **(P1)** "Marcar todas como lidas" e filtro **não lidas**; "Limpar" agora pede confirmação.
+- [x] **(P1)** Preferências por `workspace_id + user_id + tipo` e canal: site, e-mail, ambos ou desativado. Padrão: atribuição em ambos; demais tipos só no site. E-mail continua restrito à atribuição nesta rodada.
+- [x] **(P1)** Notificações mais ricas: ícone por tipo, ator, projeto e **deep link** para tarefa/projeto/escala.
+- [x] **(P1)** Alertas automáticos de prazo: "vence amanhã" e "venceu", verificados preguiçosamente no `GET /notifications`, no máximo 1x/dia e com `dedupe_key`.
+- [x] **(P2)** Deduplicação dos alertas de prazo por `tarefa:tipo:data`.
+- [x] **(P2)** Polling pausado quando `document.hidden`; badge no título da aba.
 - [ ] **(P2)** Digest diário/semanal por e-mail.
 
-**Testes a adicionar:** marcação em lote escoped por `workspace_id` e `user_id`; preferências respeitadas no disparo; deep link com tarefa inexistente não quebra a UI; alertas de prazo não duplicam.
+**Testes adicionados:** `tests/test_notificacoes_melhorias.py` cobre marcação em lote escoped por `workspace_id`/`user_id`, preferências no disparo, payload rico com ator e projeto, exclusão escoped e alertas de prazo sem duplicata. A validação CDP confirmou o deep link abrindo a tarefa e o badge no título.
 
 ### 3.3 Melhorar a ideia de cronômetro (P1)
 
-**Estado atual:** `TimeEntry` em `models_projects.py:545`; endpoints `time/start` e `time/stop` em `main.py:2621/2643`; lógica em `projects_db.py:3652` e `projects_db.py:3727`; apenas um cronômetro ativo por usuário/workspace (`projects_db.py:3675`); popup global em `templates/projetos.html:808`; total de horas em `projects_db.py:3013`.
+**Estado anterior:** `TimeEntry` em `models_projects.py:545`; endpoints `time/start` e `time/stop` em `main.py:2621/2643`; lógica em `projects_db.py:3652` e `projects_db.py:3727`; apenas um cronômetro ativo por usuário/workspace (`projects_db.py:3675`); popup global em `templates/projetos.html:808`; total de horas em `projects_db.py:3013`.
 
-- [ ] **(P1)** Pausa/retomada e **lançamento manual** de tempo (com data e duração).
-- [ ] **(P1)** Editar/excluir apontamento existente, com registro de atividade.
-- [ ] **(P1)** Detecção de ocioso: avisar após N minutos sem interação e oferecer descartar o tempo parado.
-- [ ] **(P1)** Timesheet semanal por pessoa com export CSV (reaproveitar `_csv_safe`).
+**Status: implementado em 2026-11-26.**
+
+- [x] **(P1)** Pausa/retomada preservando o total (`status`, `accumulated_seconds`, `resumed_at`) e **lançamento manual** de tempo (com data e duração).
+- [x] **(P1)** Editar/excluir apontamento existente, restrito ao dono, com registro de atividade.
+- [x] **(P1)** Detecção de ocioso: aviso após 15 minutos sem interação e opção de descartar o tempo parado via `POST /time/idle`.
+- [x] **(P1)** Timesheet semanal por pessoa com export CSV, usando `_csv_safe` e delimiter `;`; card em **Métricas → Pessoas e esforço**.
 - [ ] **(P2)** Comparação **estimado × real** no card de Esforço — decidir se `estimate` vira horas ou se entra campo separado de estimativa em horas.
-- [ ] **(P2)** Arredondamento configurável (ex.: 15 min) e limite máximo por apontamento.
+- [ ] **(P2)** Arredondamento configurável (ex.: 15 min); o limite máximo por apontamento já existe na validação (1–1440 min).
 - [ ] **(P2)** Atalho de teclado e mini-widget fixo que não colida com a bottom nav no mobile.
-- [ ] **(P2)** Unificar as superfícies de timer: remover os IDs órfãos `timerDescription` / `timerLive` da lista `dinamicos` em `tests/test_static_ids.py:17` e evitar dois fluxos concorrentes.
+- [x] **(P2)** Unificação das superfícies de timer: IDs órfãos `timerDescription` / `timerLive` removidos de `tests/test_static_ids.py`.
 
-**Testes a adicionar:** pausa/retomada preserva o total; lance manual não cria entrada negativa; editar/excluir respeita `user_id` e `workspace_id`; ocioso não contabiliza; CSV sem fórmula injetável.
+**Testes adicionados:** `tests/test_cronometro_melhorias.py` cobre pausa/retomada preservando o total, lance manual com duração inválida, edição/exclusão por dono, ocioso não contabilizado, timesheet/CSV sem fórmula injetável e timesheet de outra pessoa exigindo admin.
 
 ### 3.4 Labels (etiquetas) por área — validado em 2026-11-26 (P1)
 
@@ -132,10 +132,10 @@ Na ordem de prioridade:
 
 ## 5. Ordem de execução recomendada
 
-1. **Bloco 0 completo** — nada de novo antes disso.
-2. **Notificações itens 1-3** — ganho de uso imediato e mexe pouco no modelo de dados.
-3. **Cronômetro itens 1-3** — fecha o ciclo de apontamento de horas, que alimenta diretamente o pedido de RH.
-4. **Labels por área (item 3.4)** — mudança de modelo; fazer antes de ganhar volumes grandes de etiquetas.
+1. **Bloco 0 completo** — push e documentação resolvidos; restam backup/restore, deploy e headers/CSP.
+2. **Labels por área (item 3.4)** — entregues antes de volumes grandes de etiquetas.
+3. **Notificações itens 1-3 e melhorias aplicáveis** — concluídos em 2026-11-26.
+4. **Cronômetro itens 1-3** — concluídos em 2026-11-26; fecha o ciclo de apontamento de horas, que alimenta o pedido de RH.
 5. **Quick wins da Capitania/RH** — priorizados pela matriz do item 3.1.
 6. **Bloco 2** — acabamento e sustentação.
 

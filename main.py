@@ -2714,6 +2714,191 @@ async def api_active_time(request: Request, slug: str):
     return resposta
 
 
+def _parametros_timesheet(request: Request, ws, user_id):
+    params = request.query_params
+    inicio = params.get("start")
+    fim = params.get("end")
+    alvo_bruto = params.get("user_id")
+    alvo = None
+    permitido = True
+    if alvo_bruto:
+        try:
+            alvo = int(alvo_bruto)
+        except (TypeError, ValueError):
+            permitido = False
+        if permitido and alvo != user_id and not _is_admin(ws, user_id):
+            permitido = False
+    return inicio, fim, alvo, permitido
+
+
+@app.get("/api/workspace/{slug}/time/timesheet")
+async def api_timesheet(request: Request, slug: str):
+    ws, err = _load_authed_ws(request, slug)
+    resposta = err
+    if not resposta:
+        inicio, fim, alvo, permitido = _parametros_timesheet(
+            request, ws, _current_user_id(request)
+        )
+        if not permitido:
+            resposta = JSONResponse(
+                {"erro": "Você não pode ver o timesheet de outra pessoa."},
+                status_code=403,
+            )
+        else:
+            resposta = JSONResponse(
+                projects_db.list_timesheet(ws.id, _current_user_id(request), inicio, fim, alvo)
+            )
+    return resposta
+
+
+@app.get("/api/workspace/{slug}/time/timesheet.csv")
+async def api_timesheet_csv(request: Request, slug: str):
+    ws, err = _load_authed_ws(request, slug)
+    resposta = err
+    if not resposta:
+        inicio, fim, alvo, permitido = _parametros_timesheet(
+            request, ws, _current_user_id(request)
+        )
+        if not permitido:
+            resposta = JSONResponse(
+                {"erro": "Você não pode ver o timesheet de outra pessoa."},
+                status_code=403,
+            )
+        else:
+            linhas = projects_db.list_timesheet(
+                ws.id, _current_user_id(request), inicio, fim, alvo
+            )
+            buffer = io.StringIO()
+            escritor = csv.writer(buffer, delimiter=";", lineterminator="\n")
+            escritor.writerow([
+                "Data", "Pessoa", "Projeto", "Tarefa", "Descrição", "Horas", "Origem"
+            ])
+            for item in linhas:
+                horas = ("%.2f" % (item["duration_seconds"] / 3600)).replace(".", ",")
+                escritor.writerow([
+                    _csv_safe(formatar_data_br(item["date"])),
+                    _csv_safe(item["user_name"]),
+                    _csv_safe(item["project_title"]),
+                    _csv_safe(item["task_title"]),
+                    _csv_safe(item["description"]),
+                    horas,
+                    _csv_safe(item["source"]),
+                ])
+            resposta = Response(
+                buffer.getvalue(),
+                media_type="text/csv; charset=utf-8",
+                headers={
+                    "Content-Disposition": 'attachment; filename="timesheet.csv"'
+                },
+            )
+    return resposta
+
+
+@app.post("/api/workspace/{slug}/time/pause")
+async def api_pause_time(request: Request, slug: str):
+    ws, err = _load_authed_ws(request, slug)
+    resposta = err
+    if not resposta:
+        entry, erro = projects_db.pause_time_entry(ws.id, _current_user_id(request))
+        if erro:
+            resposta = JSONResponse({"erro": erro}, status_code=400)
+        else:
+            resposta = JSONResponse(entry)
+    return resposta
+
+
+@app.post("/api/workspace/{slug}/time/resume")
+async def api_resume_time(request: Request, slug: str):
+    ws, err = _load_authed_ws(request, slug)
+    resposta = err
+    if not resposta:
+        entry, erro = projects_db.resume_time_entry(ws.id, _current_user_id(request))
+        if erro:
+            resposta = JSONResponse({"erro": erro}, status_code=400)
+        else:
+            resposta = JSONResponse(entry)
+    return resposta
+
+
+@app.post("/api/workspace/{slug}/time/idle")
+async def api_idle_time(request: Request, slug: str):
+    ws, err = _load_authed_ws(request, slug)
+    resposta = err
+    if not resposta:
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        segundos = body.get("seconds", 0) if isinstance(body, dict) else 0
+        entry, erro = projects_db.register_idle_time(
+            ws.id, _current_user_id(request), segundos
+        )
+        if erro:
+            resposta = JSONResponse({"erro": erro}, status_code=400)
+        else:
+            resposta = JSONResponse(entry)
+    return resposta
+
+
+@app.post("/api/workspace/{slug}/tasks/{task_id}/time/manual")
+async def api_manual_time(request: Request, slug: str, task_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    resposta = err
+    if not resposta:
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        entry, erro = projects_db.create_manual_time_entry(
+            task_id, ws.id, _current_user_id(request), body
+        )
+        if erro:
+            resposta = JSONResponse({"erro": erro}, status_code=400)
+        else:
+            resposta = JSONResponse(entry)
+    return resposta
+
+
+@app.patch("/api/workspace/{slug}/time/{entry_id}")
+async def api_update_time(request: Request, slug: str, entry_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    resposta = err
+    if not resposta:
+        try:
+            body = await request.json()
+        except Exception:
+            body = {}
+        if not isinstance(body, dict):
+            body = {}
+        entry, erro = projects_db.update_time_entry(
+            entry_id, ws.id, _current_user_id(request), body
+        )
+        if erro:
+            resposta = JSONResponse({"erro": erro}, status_code=400)
+        else:
+            resposta = JSONResponse(entry)
+    return resposta
+
+
+@app.delete("/api/workspace/{slug}/time/{entry_id}")
+async def api_delete_time(request: Request, slug: str, entry_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    resposta = err
+    if not resposta:
+        removido = projects_db.delete_time_entry(
+            entry_id, ws.id, _current_user_id(request)
+        )
+        if not removido:
+            resposta = JSONResponse(
+                {"erro": "Apontamento não encontrado."}, status_code=404
+            )
+        else:
+            resposta = JSONResponse({"ok": True})
+    return resposta
+
+
 # ─── Notificações, automações e filtros salvos ──────────────────────────────
 
 

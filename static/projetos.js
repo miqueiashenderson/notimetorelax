@@ -857,8 +857,10 @@ function renderNotificacoes() {
         if (payload.project_title) partes.push(esc(payload.project_title));
         let meta = '';
         if (partes.length) meta = '<span class="notification-meta">' + partes.join(' · ') + '</span>';
-        return '<button type="button" class="notification-item' +
-          (item.read ? '' : ' unread') + '" data-notification-id="' + item.id + '">' +
+        let classeItem = 'notification-item';
+        if (!item.read) classeItem += ' unread';
+        return '<button type="button" class="' + classeItem +
+          '" data-notification-id="' + item.id + '">' +
           '<span class="notification-icone">' + iconeNotificacao(item.type) + '</span>' +
           '<span class="notification-corpo">' + esc(mensagem) + meta +
           '<small>' + fmtDataHora(item.created_at) + '</small></span>' +
@@ -988,24 +990,43 @@ function formatarDuracaoGlobal(segundos) {
 function segundosGlobalTimer() {
   let resultado = 0;
   if (GLOBAL_TIMER) {
-    resultado = Number(GLOBAL_TIMER.duration_seconds || 0);
-    if (GLOBAL_TIMER.started_at) {
-      const inicio = new Date(GLOBAL_TIMER.started_at).getTime();
-      if (!Number.isNaN(inicio)) resultado += Math.max(0, Math.floor((Date.now() - inicio) / 1000));
+    resultado = Number(GLOBAL_TIMER.accumulated_seconds || GLOBAL_TIMER.duration_seconds || 0);
+    let emExecucao = true;
+    if (GLOBAL_TIMER.status) emExecucao = GLOBAL_TIMER.status === 'running';
+    const ancora = GLOBAL_TIMER.resumed_at || GLOBAL_TIMER.started_at;
+    if (emExecucao && ancora) {
+      const inicio = new Date(ancora).getTime();
+      if (!Number.isNaN(inicio)) {
+        resultado += Math.max(0, Math.floor((Date.now() - inicio) / 1000));
+      }
     }
+    resultado -= Number(GLOBAL_TIMER.idle_seconds || 0);
   }
-  return resultado;
+  return Math.max(0, resultado);
 }
 
 function renderGlobalTimerTasks() {
   const select = $('globalTimerTask');
-  if (!select) return;
-  const atual = select.value;
-  const tarefas = Object.values(TASK_CACHE).sort((a, b) => String(a.title).localeCompare(String(b.title)));
-  let html = '<option value="">Selecione uma tarefa</option>';
-  html += tarefas.map(tarefa => '<option value="' + tarefa.id + '">#' + tarefa.id + ' · ' + esc(tarefa.title) + '</option>').join('');
-  select.innerHTML = html;
-  if (atual) select.value = atual;
+  const manual = $('timerManualTask');
+  if (select || manual) {
+    const tarefas = Object.values(TASK_CACHE).sort((a, b) => {
+      return String(a.title).localeCompare(String(b.title));
+    });
+    let html = '<option value="">Selecione uma tarefa</option>';
+    html += tarefas.map(tarefa => {
+      return '<option value="' + tarefa.id + '">#' + tarefa.id + ' · ' + esc(tarefa.title) + '</option>';
+    }).join('');
+    if (select) {
+      const atual = select.value;
+      select.innerHTML = html;
+      if (atual) select.value = atual;
+    }
+    if (manual) {
+      const atual = manual.value;
+      manual.innerHTML = html;
+      if (atual) manual.value = atual;
+    }
+  }
 }
 
 function renderGlobalTimer() {
@@ -1016,25 +1037,43 @@ function renderGlobalTimer() {
   const select = $('globalTimerTask');
   const description = $('globalTimerDescription');
   const label = $('globalTimerLabel');
-  if (!popup || !display || !start || !stop || !select || !description) return;
-  display.textContent = formatarDuracaoGlobal(segundosGlobalTimer());
-  const ativo = Boolean(GLOBAL_TIMER);
-  start.hidden = ativo;
-  stop.hidden = !ativo;
-  select.disabled = ativo;
-  description.disabled = ativo;
-  if (ativo) {
-    select.value = String(GLOBAL_TIMER.task_id);
-    description.value = GLOBAL_TIMER.description || '';
-    if (label) label.textContent = formatarDuracaoGlobal(segundosGlobalTimer());
-  } else if (label) {
-    label.textContent = 'Cronômetro';
+  if (popup && display && start && stop && select && description) {
+    const segundos = segundosGlobalTimer();
+    display.textContent = formatarDuracaoGlobal(segundos);
+    const ativo = Boolean(GLOBAL_TIMER);
+    const pausado = ativo && GLOBAL_TIMER.status === 'paused';
+    start.hidden = ativo;
+    stop.hidden = !ativo;
+    const pause = $('btnGlobalTimerPause');
+    const resume = $('btnGlobalTimerResume');
+    if (pause) pause.hidden = !ativo || pausado;
+    if (resume) resume.hidden = !ativo || !pausado;
+    select.disabled = ativo;
+    description.disabled = ativo;
+    if (ativo) {
+      select.value = String(GLOBAL_TIMER.task_id);
+      description.value = GLOBAL_TIMER.description || '';
+      if (label) label.textContent = formatarDuracaoGlobal(segundos);
+    } else if (label) {
+      label.textContent = 'Cronômetro';
+    }
+    const banner = $('timerIdleBanner');
+    if (banner) {
+      const parado = ativo && !pausado && !IDLE_WARNING_SHOWN &&
+        (Date.now() - IDLE_LAST_INTERACTION) >= IDLE_LIMIT_MS;
+      banner.hidden = !parado;
+      if (parado) IDLE_WARNING_SHOWN = true;
+    }
   }
 }
 
 async function carregarCronometroGlobal() {
   const r = await api(base() + '/time/active');
-  if (r.ok) GLOBAL_TIMER = r.data && r.data.id ? r.data : null;
+  if (r.ok) {
+    GLOBAL_TIMER = r.data && r.data.id ? r.data : null;
+    IDLE_LAST_INTERACTION = Date.now();
+    IDLE_WARNING_SHOWN = false;
+  }
   renderGlobalTimer();
   if (GLOBAL_TIMER && !GLOBAL_TIMER_INTERVAL) {
     GLOBAL_TIMER_INTERVAL = setInterval(renderGlobalTimer, 1000);
@@ -1048,38 +1087,205 @@ async function carregarCronometroGlobal() {
 async function iniciarCronometroGlobal() {
   if (!USER) {
     toast('Entre com uma conta Google para usar o cronômetro.', true);
-    return;
-  }
-  const select = $('globalTimerTask');
-  const description = $('globalTimerDescription');
-  const taskId = select ? Number(select.value) : 0;
-  if (!taskId) {
-    toast('Selecione uma tarefa para iniciar o cronômetro.', true);
   } else {
-    const r = await api(base() + '/tasks/' + taskId + '/time/start', {
-      method: 'POST', headers: JSONHDR,
-      body: JSON.stringify({ description: description ? description.value.trim() : '' }),
-    });
-    if (!r.ok) toast((r.data && r.data.erro) || 'Não foi possível iniciar o cronômetro.', true);
-    else {
-      await carregarCronometroGlobal();
-      if (!GLOBAL_TIMER_INTERVAL) GLOBAL_TIMER_INTERVAL = setInterval(renderGlobalTimer, 1000);
+    const select = $('globalTimerTask');
+    const description = $('globalTimerDescription');
+    const taskId = select ? Number(select.value) : 0;
+    if (!taskId) {
+      toast('Selecione uma tarefa para iniciar o cronômetro.', true);
+    } else {
+      const r = await api(base() + '/tasks/' + taskId + '/time/start', {
+        method: 'POST', headers: JSONHDR,
+        body: JSON.stringify({ description: description ? description.value.trim() : '' }),
+      });
+      if (!r.ok) toast((r.data && r.data.erro) || 'Não foi possível iniciar o cronômetro.', true);
+      else {
+        await carregarCronometroGlobal();
+        if (!GLOBAL_TIMER_INTERVAL) GLOBAL_TIMER_INTERVAL = setInterval(renderGlobalTimer, 1000);
+      }
     }
   }
 }
 
 async function pararCronometroGlobal() {
-  if (!GLOBAL_TIMER) return;
-  const r = await api(base() + '/tasks/' + GLOBAL_TIMER.task_id + '/time/stop', { method: 'POST' });
-  if (!r.ok) toast((r.data && r.data.erro) || 'Não foi possível parar o cronômetro.', true);
-  else {
-    GLOBAL_TIMER = null;
-    renderGlobalTimer();
-    if (GLOBAL_TIMER_INTERVAL) {
-      clearInterval(GLOBAL_TIMER_INTERVAL);
-      GLOBAL_TIMER_INTERVAL = null;
+  if (GLOBAL_TIMER) {
+    const r = await api(
+      base() + '/tasks/' + GLOBAL_TIMER.task_id + '/time/stop', { method: 'POST' }
+    );
+    if (!r.ok) toast((r.data && r.data.erro) || 'Não foi possível parar o cronômetro.', true);
+    else {
+      GLOBAL_TIMER = null;
+      renderGlobalTimer();
+      if (GLOBAL_TIMER_INTERVAL) {
+        clearInterval(GLOBAL_TIMER_INTERVAL);
+        GLOBAL_TIMER_INTERVAL = null;
+      }
     }
   }
+}
+
+async function acionarCronometro(acao) {
+  if (!GLOBAL_TIMER) {
+    toast('Não há cronômetro ativo.', true);
+  } else {
+    const r = await api(base() + '/time/' + acao, { method: 'POST' });
+    if (!r.ok) toast((r.data && r.data.erro) || 'Não foi possível atualizar o cronômetro.', true);
+    else {
+      await carregarCronometroGlobal();
+      if (acao === 'pause') toast('Cronômetro pausado.');
+      else toast('Cronômetro retomado.');
+    }
+  }
+}
+
+async function descartarTempoOcioso() {
+  if (GLOBAL_TIMER) {
+    const segundos = Math.max(
+      0, Math.floor((Date.now() - IDLE_LAST_INTERACTION) / 1000)
+    );
+    const r = await api(base() + '/time/idle', {
+      method: 'POST', headers: JSONHDR, body: JSON.stringify({ seconds: segundos }),
+    });
+    if (!r.ok) toast((r.data && r.data.erro) || 'Não foi possível descartar o tempo.', true);
+    else {
+      await carregarCronometroGlobal();
+      toast('Tempo parado descartado.');
+    }
+  }
+}
+
+function abrirModalTempoManual() {
+  const overlay = $('timerManualOverlay');
+  renderGlobalTimerTasks();
+  const campoData = $('timerManualDate');
+  if (campoData) campoData.value = new Date().toISOString().slice(0, 10);
+  if (overlay) overlay.hidden = false;
+}
+
+function fecharModalTempoManual() {
+  const overlay = $('timerManualOverlay');
+  if (overlay) overlay.hidden = true;
+}
+
+async function salvarTempoManual() {
+  const select = $('timerManualTask');
+  const campoData = $('timerManualDate');
+  const campoMinutos = $('timerManualMinutes');
+  const campoDescricao = $('timerManualDescription');
+  const taskId = select ? Number(select.value) : 0;
+  const minutos = campoMinutos ? Number(campoMinutos.value) : 0;
+  if (!taskId) {
+    toast('Selecione uma tarefa para lançar o tempo.', true);
+  } else if (!minutos || minutos <= 0) {
+    toast('Informe uma duração maior que zero.', true);
+  } else {
+    const r = await api(base() + '/tasks/' + taskId + '/time/manual', {
+      method: 'POST', headers: JSONHDR,
+      body: JSON.stringify({
+        date: campoData ? campoData.value : '',
+        duration_minutes: minutos,
+        description: campoDescricao ? campoDescricao.value.trim() : '',
+      }),
+    });
+    if (!r.ok) toast((r.data && r.data.erro) || 'Não foi possível lançar o tempo.', true);
+    else {
+      fecharModalTempoManual();
+      toast('Tempo lançado.');
+      const tabela = $('timesheetTable');
+      if (tabela && tabela.innerHTML.trim()) carregarTimesheet();
+    }
+  }
+}
+
+function semanaAtual() {
+  const hoje = new Date();
+  const diaSemana = hoje.getDay() || 7;
+  const inicio = new Date(hoje.getFullYear(), hoje.getMonth(), hoje.getDate() - diaSemana + 1, 12);
+  const fim = new Date(inicio.getFullYear(), inicio.getMonth(), inicio.getDate() + 6, 12);
+  return [inicio.toISOString().slice(0, 10), fim.toISOString().slice(0, 10)];
+}
+
+function queryTimesheet() {
+  const inicio = $('timesheetStart');
+  const fim = $('timesheetEnd');
+  const usuario = $('timesheetUser');
+  const params = new URLSearchParams();
+  let valorInicio = '';
+  let valorFim = '';
+  if (inicio) valorInicio = inicio.value;
+  if (fim) valorFim = fim.value;
+  params.set('start', valorInicio);
+  params.set('end', valorFim);
+  if (usuario && usuario.value) params.set('user_id', usuario.value);
+  return params.toString();
+}
+
+function renderTimesheetUsuarios() {
+  const select = $('timesheetUser');
+  if (!select) return;
+  let html = '<option value="">Todas as pessoas</option>';
+  const atual = select.value;
+  if (USER && USER.id) {
+    html += '<option value="' + USER.id + '">Minha conta</option>';
+  }
+  MEMBERS.forEach(membro => {
+    const userId = membro.user_id;
+    if (userId && userId !== (USER && USER.id)) {
+      html += '<option value="' + userId + '">' + esc(membro.name) + '</option>';
+    }
+  });
+  select.innerHTML = html;
+  if (atual) select.value = atual;
+}
+
+async function carregarTimesheet() {
+  const tabela = $('timesheetTable');
+  if (!tabela) return;
+  tabela.innerHTML = '<div class="empty">Carregando timesheet...</div>';
+  const r = await api(base() + '/time/timesheet?' + queryTimesheet());
+  if (!r.ok || !Array.isArray(r.data)) {
+    tabela.innerHTML = '<div class="empty">Não foi possível carregar o timesheet.</div>';
+  } else if (!r.data.length) {
+    tabela.innerHTML = '<div class="empty">Nenhum apontamento no período.</div>';
+  } else {
+    let total = 0;
+    const linhas = r.data.map(item => {
+      total += item.duration_seconds || 0;
+      const horas = (Number(item.duration_seconds || 0) / 3600).toFixed(2).replace('.', ',');
+      let origem = 'Cronômetro';
+      if (item.source === 'manual') origem = 'Manual';
+      return '<tr>' +
+        '<td>' + esc(fmtData(item.date)) + '</td>' +
+        '<td>' + esc(item.user_name) + '</td>' +
+        '<td>' + esc(item.project_title) + '</td>' +
+        '<td>' + esc(item.task_title) + '</td>' +
+        '<td>' + esc(item.description) + '</td>' +
+        '<td>' + horas + '</td>' +
+        '<td>' + esc(origem) + '</td>' +
+        '</tr>';
+    }).join('');
+    const totalHoras = (total / 3600).toFixed(2).replace('.', ',');
+    tabela.innerHTML = '<table class="data-table"><thead><tr>' +
+      '<th>Data</th><th>Pessoa</th><th>Projeto</th><th>Tarefa</th><th>Descrição</th><th>Horas</th><th>Origem</th>' +
+      '</tr></thead><tbody>' + linhas + '</tbody><tfoot><tr>' +
+      '<th colspan="5">Total</th><th>' + totalHoras + '</th><th></th>' +
+      '</tr></tfoot></table>';
+  }
+}
+
+function abrirTimesheet() {
+  const overlay = $('timesheetOverlay');
+  const inicio = $('timesheetStart');
+  const fim = $('timesheetEnd');
+  if (inicio && !inicio.value) inicio.value = semanaAtual()[0];
+  if (fim && !fim.value) fim.value = semanaAtual()[1];
+  renderTimesheetUsuarios();
+  if (overlay) overlay.hidden = false;
+  carregarTimesheet();
+}
+
+function exportarTimesheet() {
+  window.location.href = base() + '/time/timesheet.csv?' + queryTimesheet();
 }
 
 function montarQueryFiltros() {
@@ -2438,6 +2644,13 @@ function painelMetricasProjeto(dados) {
     }),
     ''
   );
+  const timesheetCard = cartaoMetrica(
+    'Timesheet semanal',
+    'horas por pessoa',
+    '<div class="chart-note">Apontamentos manuais e cronômetros por pessoa, projeto e tarefa.</div>' +
+    '<button type="button" class="btn btn-sm" data-open-timesheet>Abrir timesheet</button>',
+    ''
+  );
 
   const visaoGeral = '<section class="metrics-group" style="--group-accent: var(--cyan);">' +
     cabecalhoSecaoMetricas('Visão geral', 'Volume e ritmo de entrega do projeto', 'tempo real') +
@@ -2454,7 +2667,7 @@ function painelMetricasProjeto(dados) {
   '</section>';
   const pessoasEsforco = '<section class="metrics-group" style="--group-accent: var(--green);">' +
     cabecalhoSecaoMetricas('Pessoas e esforço', 'Carga, tempo registrado e histórico de sprints', 'equipe') +
-    '<div class="metrics-charts">' + carga + esforco + velocidade + '</div>' +
+    '<div class="metrics-charts">' + carga + esforco + velocidade + timesheetCard + '</div>' +
   '</section>';
 
   return '<div class="metrics-dashboard">' + visaoGeral + fluxoPrazos +
@@ -3800,9 +4013,53 @@ function bindEvents() {
     });
     const timerStart = $('btnGlobalTimerStart');
     const timerStop = $('btnGlobalTimerStop');
+    const timerPause = $('btnGlobalTimerPause');
+    const timerResume = $('btnGlobalTimerResume');
+    const timerManual = $('btnGlobalTimerManual');
+    const timerTimesheet = $('btnGlobalTimerTimesheet');
     if (timerStart) timerStart.addEventListener('click', iniciarCronometroGlobal);
     if (timerStop) timerStop.addEventListener('click', pararCronometroGlobal);
+    if (timerPause) timerPause.addEventListener('click', () => acionarCronometro('pause'));
+    if (timerResume) timerResume.addEventListener('click', () => acionarCronometro('resume'));
+    if (timerManual) timerManual.addEventListener('click', abrirModalTempoManual);
+    if (timerTimesheet) timerTimesheet.addEventListener('click', abrirTimesheet);
+    const idleKeep = $('btnTimerIdleKeep');
+    const idleDiscard = $('btnTimerIdleDiscard');
+    if (idleKeep) idleKeep.addEventListener('click', () => {
+      IDLE_LAST_INTERACTION = Date.now();
+      IDLE_WARNING_SHOWN = false;
+      renderGlobalTimer();
+    });
+    if (idleDiscard) idleDiscard.addEventListener('click', descartarTempoOcioso);
   }
+
+  const manualClose = $('timerManualClose');
+  const manualCancel = $('timerManualCancel');
+  const manualSave = $('timerManualSave');
+  if (manualClose) manualClose.addEventListener('click', fecharModalTempoManual);
+  if (manualCancel) manualCancel.addEventListener('click', fecharModalTempoManual);
+  if (manualSave) manualSave.addEventListener('click', salvarTempoManual);
+  const manualOverlay = $('timerManualOverlay');
+  if (manualOverlay) manualOverlay.addEventListener('click', e => {
+    if (e.target === manualOverlay) fecharModalTempoManual();
+  });
+
+  const timesheetClose = $('timesheetClose');
+  const timesheetFilter = $('timesheetFilter');
+  const timesheetExport = $('timesheetExport');
+  if (timesheetClose) timesheetClose.addEventListener('click', () => {
+    const overlay = $('timesheetOverlay');
+    if (overlay) overlay.hidden = true;
+  });
+  if (timesheetFilter) timesheetFilter.addEventListener('click', carregarTimesheet);
+  if (timesheetExport) timesheetExport.addEventListener('click', exportarTimesheet);
+  const timesheetOverlay = $('timesheetOverlay');
+  if (timesheetOverlay) timesheetOverlay.addEventListener('click', e => {
+    if (e.target === timesheetOverlay) timesheetOverlay.hidden = true;
+  });
+  document.addEventListener('click', e => {
+    if (e.target.closest('[data-open-timesheet]')) abrirTimesheet();
+  });
 
   $('taskBody').addEventListener('click', async e => {
     const btnAddDep = e.target.closest('#btnAddDep');
