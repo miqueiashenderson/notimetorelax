@@ -34,6 +34,108 @@ function fmtDataHora(valor) {
     return texto;
 }
 
+function mascaraDataBr(texto) {
+    let digitos = "";
+    let resultado = "";
+    if (texto !== null && texto !== undefined) {
+        digitos = String(texto).replace(/\D/g, "").slice(0, 8);
+    }
+    if (digitos.length > 4) {
+        resultado = digitos.slice(0, 2) + "/" + digitos.slice(2, 4) + "/" + digitos.slice(4);
+    } else if (digitos.length > 2) {
+        resultado = digitos.slice(0, 2) + "/" + digitos.slice(2);
+    } else {
+        resultado = digitos;
+    }
+    return resultado;
+}
+
+function brToIsoData(texto) {
+    let resultado = "";
+    let partes = null;
+    if (typeof texto === "string") {
+        partes = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(texto);
+    }
+    if (partes) {
+        const dia = Number(partes[1]);
+        const mes = Number(partes[2]);
+        const ano = Number(partes[3]);
+        const candidata = new Date(Date.UTC(ano, mes - 1, dia));
+        if (candidata.getUTCFullYear() === ano && candidata.getUTCMonth() === mes - 1 &&
+            candidata.getUTCDate() === dia) {
+            resultado = partes[3] + "-" + partes[2] + "-" + partes[1];
+        }
+    }
+    return resultado;
+}
+
+function normalizarCampoData(campo) {
+    if (campo && campo.dataset && campo.dataset.dataBr !== "1") {
+        const nativo = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+        const valorInicial = campo.value;
+        let iso = "";
+        if (/^\d{4}-\d{2}-\d{2}$/.test(valorInicial)) {
+            iso = valorInicial;
+        }
+        campo.dataset.dataBr = "1";
+        campo.type = "text";
+        campo.setAttribute("inputmode", "numeric");
+        campo.setAttribute("autocomplete", "off");
+        campo.setAttribute("placeholder", "DD/MM/AAAA");
+        Object.defineProperty(campo, "value", {
+            configurable: true,
+            get: function () {
+                return iso;
+            },
+            set: function (valor) {
+                if (/^\d{4}-\d{2}-\d{2}$/.test(String(valor))) {
+                    iso = String(valor);
+                } else {
+                    iso = brToIsoData(valor);
+                }
+                nativo.set.call(campo, iso ? fmtData(iso) : "");
+            }
+        });
+        campo.value = valorInicial;
+        campo.addEventListener("input", function () {
+            const digitado = nativo.get.call(campo);
+            const mascarado = mascaraDataBr(digitado);
+            if (mascarado !== digitado) {
+                nativo.set.call(campo, mascarado);
+            }
+            const novoIso = brToIsoData(mascarado);
+            if (novoIso !== iso) {
+                iso = novoIso;
+                campo.dispatchEvent(new Event("change", { bubbles: true }));
+            }
+        });
+        campo.addEventListener("blur", function () {
+            nativo.set.call(campo, iso ? fmtData(iso) : "");
+        });
+    }
+}
+
+function normalizarCamposData(root) {
+    let alvo = root;
+    if (!alvo || !alvo.querySelectorAll) {
+        alvo = document;
+    }
+    alvo.querySelectorAll('input[type="date"]').forEach(function (campo) {
+        normalizarCampoData(campo);
+    });
+    if (alvo.matches && alvo.matches('input[type="date"]')) {
+        normalizarCampoData(alvo);
+    }
+}
+
+if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", function () {
+        normalizarCamposData();
+    });
+} else {
+    normalizarCamposData();
+}
+
 async function fetchJSON(url, options) {
     const response = await fetch(url, Object.assign({ credentials: "same-origin" }, options || {}));
     let data = null;

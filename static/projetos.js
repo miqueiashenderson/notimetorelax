@@ -1221,9 +1221,18 @@ function queryTimesheet() {
 }
 
 function horasTimesheet(segundos) {
+  let total = 0;
+  if (segundos) total = Math.max(0, Math.floor(Number(segundos)));
   let horas = 0;
-  if (segundos) horas = Number(segundos) / 3600;
-  return horas.toFixed(2).replace('.', ',');
+  let minutos = 0;
+  let restante = 0;
+  if (total > 0) {
+    horas = Math.floor(total / 3600);
+    minutos = Math.floor((total % 3600) / 60);
+    restante = total % 60;
+  }
+  return horas + 'h ' + String(minutos).padStart(2, '0') + 'm ' +
+    String(restante).padStart(2, '0') + 's';
 }
 
 function iniciaisTimesheet(nome) {
@@ -1342,7 +1351,7 @@ function montarTabelaTimesheet(linhas) {
     total += grupo.total;
     partes.push(
       '<tr class="ts-day-row"><td colspan="7">' + esc(fmtData(grupo.data)) +
-      '<span class="ts-day-total">' + horasTimesheet(grupo.total) + ' h</span></td></tr>'
+      '<span class="ts-day-total">' + horasTimesheet(grupo.total) + '</span></td></tr>'
     );
     grupo.itens.forEach(item => {
       const segundos = Number(item.duration_seconds || 0);
@@ -1376,7 +1385,7 @@ function montarTabelaTimesheet(linhas) {
   return '<table class="ts-table"><thead><tr>' +
     '<th>Data</th><th>Pessoa</th><th>Projeto</th><th>Tarefa</th><th>Descrição</th><th>Horas</th><th>Origem</th>' +
     '</tr></thead><tbody>' + partes.join('') + '</tbody><tfoot><tr>' +
-    '<th colspan="5">Total no período</th><th>' + horasTimesheet(total) + ' h</th><th></th>' +
+    '<th colspan="5">Total no período</th><th>' + horasTimesheet(total) + '</th><th></th>' +
     '</tr></tfoot></table>';
 }
 
@@ -3103,6 +3112,8 @@ function renderTaskModal() {
       '<label class="field">Tarefa pai<select id="tParent"><option value="">Nenhuma (tarefa principal)</option>' + parentOptions + '</select></label>' +
       '<div class="field"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;"><span>Etiquetas</span><button type="button" class="btn btn-sm btn-ghost" id="btnTaskManageLabels">Gerenciar etiquetas</button></div><div id="taskLabelsPick" style="display:flex;gap:10px;flex-wrap:wrap;padding:4px 0;">' + labelsPick + '</div></div>' +
     '</div>' + extras;
+
+  if (typeof normalizarCamposData === 'function') normalizarCamposData($('taskBody'));
 
   $('tAssigneeType').addEventListener('change', e => {
     $('wrapMember').hidden = e.target.value !== 'member';

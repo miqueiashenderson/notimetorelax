@@ -37,6 +37,11 @@ def test_frontend_sem_formatos_de_data_divergentes():
 
     assert "function fmtData(" in comum
     assert "function fmtDataHora(" in comum
+    assert "function mascaraDataBr(" in comum
+    assert "function brToIsoData(" in comum
+    assert "function normalizarCamposData(" in comum
+    assert 'DD/MM/AAAA' in comum
+    assert "normalizarCamposData($('taskBody'))" in js
     assert "fmtDateTime" not in js
     assert "metricaDataCurta" not in js
     assert "toLocaleDateString" not in js
@@ -44,3 +49,9 @@ def test_frontend_sem_formatos_de_data_divergentes():
     assert "slice(5)" not in js
     assert "[5:]" not in template
     assert "| data" in template
+
+
+def test_mensagem_de_prazo_vencido_usa_dia_mes_ano():
+    codigo = (ROOT / "projects_db.py").read_text()
+    assert "formatar_data_br(vencimento)" in codigo
+    assert "str(_data_iso(vencimento))" not in codigo

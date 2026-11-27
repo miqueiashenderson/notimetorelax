@@ -2771,7 +2771,7 @@ async def api_timesheet_csv(request: Request, slug: str):
             buffer = io.StringIO()
             escritor = csv.writer(buffer, delimiter=";", lineterminator="\n")
             escritor.writerow([
-                "Data", "Pessoa", "Projeto", "Tarefa", "Descrição", "Horas", "Origem"
+                "Data", "Pessoa", "Projeto", "Tarefa", "Descrição", "Horas (decimal)", "Origem"
             ])
             for item in linhas:
                 horas = ("%.2f" % (item["duration_seconds"] / 3600)).replace(".", ",")

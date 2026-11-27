@@ -14,6 +14,7 @@ from sqlalchemy import Integer, case, exists, func, or_
 from sqlalchemy.orm import Session
 
 from database import CORES, Member, ScheduleEntry, Team, TeamMember, User, get_engine
+from app.core.date_format import formatar_data_br
 from app.services.email import notify_task_assigned
 from markdown_util import plain_summary, render_markdown
 from models_projects import (
@@ -3194,7 +3195,7 @@ def checar_prazos(workspace_id: int, user_id):
                             tipo = "deadline_overdue"
                             mensagem = (
                                 f"A tarefa “{tarefa.title}” venceu em "
-                                + str(_data_iso(vencimento)) + "."
+                                + formatar_data_br(vencimento) + "."
                             )
                         payload = {
                             "task_id": tarefa.id,

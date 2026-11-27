@@ -43,6 +43,15 @@ def test_painel_de_metricas_renderiza_todos_os_graficos():
     assert "<svg" in js, "os gráficos de linha e rosca devem usar SVG puro"
 
 
+def test_timesheet_exibe_duracao_em_horas_minutos_segundos():
+    js = (ROOT / "static" / "projetos.js").read_text()
+    assert "function horasTimesheet(" in js
+    assert "+ 'h '" in js
+    assert "+ 'm '" in js
+    assert "+ 's'" in js
+    assert "horas.toFixed(2)" not in js
+
+
 def test_timesheet_tem_layout_de_resumo_e_tabela_cartao():
     html = (ROOT / "templates" / "projetos.html").read_text()
     js = (ROOT / "static" / "projetos.js").read_text()

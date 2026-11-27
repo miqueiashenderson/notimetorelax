@@ -158,6 +158,8 @@ class TestNotificacoesMelhorias:
         tipos = [item["type"] for item in primeira]
         assert tipos.count("deadline_tomorrow") == 1
         assert tipos.count("deadline_overdue") == 1
+        vencida = [item for item in primeira if item["type"] == "deadline_overdue"][0]
+        assert (hoje - timedelta(days=1)).strftime("%d/%m/%Y") in vencida["payload"]["message"]
 
         segunda = client.get(f"/api/workspace/{workspace.slug}/notifications").json()
         assert len(segunda) == len(primeira)

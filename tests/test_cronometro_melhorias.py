@@ -169,6 +169,7 @@ class TestCronometroMelhorias:
         )
         assert csv_resposta.status_code == 200
         conteudo = csv_resposta.text
+        assert "Horas (decimal)" in conteudo
         assert "'=SUM(1+1)" in conteudo
         assert ";=SUM(1+1)" not in conteudo
 

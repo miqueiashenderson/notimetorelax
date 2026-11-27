@@ -82,6 +82,8 @@ Na ordem de prioridade:
 - [ ] **(P2)** Arredondamento configurável (ex.: 15 min); o limite máximo por apontamento já existe na validação (1–1440 min).
 - [ ] **(P2)** Atalho de teclado e mini-widget fixo que não colida com a bottom nav no mobile.
 - [x] **(P2)** Unificação das superfícies de timer: IDs órfãos `timerDescription` / `timerLive` removidos de `tests/test_static_ids.py`.
+- [x] **(P2)** Timesheet reformulado: cards de resumo, agrupamento por dia, avatar/pills e layout em cards no mobile, sem alterar a API.
+- [x] **(P2)** Durações do timesheet em `Hh MMm SSs` na UI; CSV mantém decimais para planilhas com cabeçalho `Horas (decimal)`.
 
 **Testes adicionados:** `tests/test_cronometro_melhorias.py` cobre pausa/retomada preservando o total, lance manual com duração inválida, edição/exclusão por dono, ocioso não contabilizado, timesheet/CSV sem fórmula injetável e timesheet de outra pessoa exigindo admin.
 
@@ -150,6 +152,6 @@ Na ordem de prioridade:
 - Código com teste automatizado cobrindo o fluxo principal e o caso de erro.
 - `node --check` + `py_compile` + suíte pytest passando.
 - Verificação visual no Chromium em **1440 px, 900 px e 390 px**, sem overflow horizontal.
-- Nenhuma data nova em formato ISO na UI — usar `| data`, `| data_hora`, `fmtData` ou `fmtDataHora`.
+- Nenhuma data nova em formato ISO na UI — usar `| data`, `| data_hora`, `fmtData`, `fmtDataHora` ou `normalizarCamposData` nos inputs de data (máscara `DD/MM/AAAA` com valor ISO por trás).
 - Nenhuma ação de gerente/liberação de label acessível a membro comum.
 - Commit atômico com mensagem descrevendo o valor entregue, não só o arquivo mexido.
