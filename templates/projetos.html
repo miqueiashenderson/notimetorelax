@@ -285,6 +285,26 @@
   .view-head h2{margin:0;font-size:15px;font-weight:700;}
   .view-sub{margin:2px 0 0;color:var(--dim);font-size:12px;}
 
+  /* Escolha da área inicial (sem preferência salva) */
+  .main-app.sem-projeto .tabs,
+  .main-app.sem-projeto .toolbar,
+  .main-app.sem-projeto .filter-panel,
+  .main-app.sem-projeto .active-filter-chips,
+  .main-app.sem-projeto .space-team-bar{display:none !important;}
+  .area-picker{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:14px;align-items:start;}
+  .area-picker-card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:16px;min-height:150px;}
+  .area-picker-card-clicavel{cursor:pointer;transition:border-color .15s ease,transform .15s ease;}
+  .area-picker-card-clicavel:hover{border-color:var(--cyan);transform:translateY(-2px);}
+  .area-picker-card-head{display:flex;align-items:center;gap:9px;margin-bottom:12px;}
+  .area-picker-card-icon{width:32px;height:32px;border-radius:8px;display:inline-flex;align-items:center;justify-content:center;background:var(--surface-2);flex:none;}
+  .area-picker-card-title{font-size:14px;font-weight:700;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .area-picker-card-count{font:12px var(--mono);color:var(--dim);}
+  .area-picker-project{display:flex;align-items:center;gap:8px;width:100%;padding:8px 9px;margin-bottom:6px;border:1px solid var(--line);border-radius:6px;background:var(--surface-2);color:var(--fg);font:500 12.5px var(--sans);text-align:left;cursor:pointer;transition:border-color .12s,color .12s;}
+  .area-picker-project:hover{border-color:var(--cyan);color:var(--cyan);}
+  .area-picker-project span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .area-picker-empty{display:block;font-size:12px;line-height:1.5;color:var(--dim);}
+  @media (max-width:768px){.area-picker{grid-template-columns:1fr;}}
+
   /* Kanban Board */
   .board-shell{position:relative;}
   .board-shell::after{
@@ -661,6 +681,7 @@
           <div class="breadcrumbs" id="topbarBreadcrumbs">Área > Projeto</div>
           <div class="project-title-row">
             <h1 id="currentContextTitle">Projeto</h1>
+            <button class="project-actions-btn" id="btnTrocarArea" type="button" title="Escolher outra área" hidden>Trocar área</button>
             {% if is_admin %}
             <button class="project-actions-btn" id="btnNewProject" title="Criar novo projeto">+ Novo projeto</button>
             {% endif %}
@@ -763,6 +784,15 @@
 
     <!-- Conteúdo da Visão -->
     <div class="content-area">
+      <section id="view-escolha-area" hidden>
+        <div class="view-head">
+          <div>
+            <h2>Escolha uma área para começar</h2>
+            <p class="view-sub">Selecione onde você quer trabalhar. O sistema lembra sua escolha.</p>
+          </div>
+        </div>
+        <div class="area-picker" id="areaPicker"></div>
+      </section>
       <section id="view-board">
         <div class="view-head">
           <div>
@@ -1145,6 +1175,7 @@
   "is_admin": is_admin,
   "spaces": spaces,
   "projects": projects,
+  "initial_project_id": initial_project_id,
   "labels": labels,
   "members": members,
   "teams": teams

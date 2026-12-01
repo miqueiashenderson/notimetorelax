@@ -1837,6 +1837,13 @@ async def projetos_page(request: Request, slug: str):
     uid = user.id if user else None
     snapshot = carregar_snapshot_workspace(ws.id)
     members_dict = snapshot[0]
+    projetos_workspace = projects_db.list_projects(ws.id)
+    projeto_parametro = _coerce_int(request.query_params.get("projeto"))
+    initial_project_id = None
+    if projeto_parametro is not None:
+        for projeto in projetos_workspace:
+            if projeto.get("id") == projeto_parametro:
+                initial_project_id = projeto_parametro
     response = templates.TemplateResponse(
         request=request,
         name="projetos.html",
@@ -1845,7 +1852,8 @@ async def projetos_page(request: Request, slug: str):
             "user": user.to_dict() if user else None,
             "is_admin": _projetos_admin_ok(ws, uid),
             "spaces": projects_db.list_spaces(ws.id),
-            "projects": projects_db.list_projects(ws.id),
+            "projects": projetos_workspace,
+            "initial_project_id": initial_project_id,
             "labels": projects_db.list_labels(ws.id),
             "pode_gerenciar_labels": _can_manage_labels(ws, uid, None),
             "members": [m.to_dict() for m in members_dict.values()],

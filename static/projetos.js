@@ -44,7 +44,7 @@ let TEAMS = DADOS.teams || [];
 let IS_ADMIN = !!DADOS.is_admin;
 let USER = DADOS.user;
 
-let currentProjectId = PROJECTS.length ? PROJECTS[0].id : null;
+let currentProjectId = definirProjetoInicial();
 let EDITING_SPACE_ID = null;
 let SPACE_MODAL_MEMBERS = [];
 let EDITING_PROJECT_ID = null;
@@ -104,6 +104,120 @@ async function api(url, opts) {
 }
 const JSONHDR = { 'Content-Type': 'application/json' };
 function base() { return '/api/workspace/' + encodeURIComponent(WS); }
+
+// ─── Projeto inicial: URL → preferência local → escolha explícita ───────────
+// Abrir uma área/projeto é apenas navegação: nunca cria vínculo de membro.
+
+function mainApp() { return document.querySelector('.main-app'); }
+
+function projetoStorageKey() {
+  let uid = 'anon';
+  if (USER && USER.id) uid = String(USER.id);
+  return 'parahysas:projeto:' + WS + ':' + uid;
+}
+
+function projetoExiste(id) {
+  let existe = false;
+  if (id) {
+    const encontrado = PROJECTS.find(p => p.id === id);
+    existe = !!encontrado;
+  }
+  return existe;
+}
+
+function salvarPreferenciaProjeto(id) {
+  try {
+    if (id) {
+      localStorage.setItem(projetoStorageKey(), String(id));
+    } else {
+      localStorage.removeItem(projetoStorageKey());
+    }
+  } catch (e) {
+    // Armazenamento indisponível: a navegação continua funcionando.
+  }
+}
+
+function preferenciaProjetoSalva() {
+  let id = null;
+  try {
+    const raw = localStorage.getItem(projetoStorageKey());
+    if (raw) id = Number(raw);
+  } catch (e) {
+    // Armazenamento indisponível: segue sem preferência salva.
+  }
+  if (!projetoExiste(id)) id = null;
+  return id;
+}
+
+function definirProjetoInicial() {
+  let id = null;
+  if (DADOS && Number.isInteger(DADOS.initial_project_id)) {
+    id = DADOS.initial_project_id;
+  }
+  if (!projetoExiste(id)) {
+    id = preferenciaProjetoSalva();
+  }
+  if (!projetoExiste(id)) {
+    id = null;
+  }
+  return id;
+}
+
+function atualizarUrlProjeto(id) {
+  if (window.history && window.history.replaceState) {
+    const url = new URL(window.location.href);
+    if (id) {
+      url.searchParams.set('projeto', String(id));
+    } else {
+      url.searchParams.delete('projeto');
+    }
+    window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+  }
+}
+
+function mostrarSecoesProjeto() {
+  const escolha = $('view-escolha-area');
+  if (escolha) escolha.hidden = true;
+  ['board', 'list', 'tree', 'calendar', 'backlog', 'sprints', 'metrics', 'activity'].forEach(v => {
+    const secao = $('view-' + v);
+    if (secao) secao.hidden = (v !== VIEW);
+  });
+}
+
+function selecionarProjeto(id) {
+  const projeto = PROJECTS.find(p => p.id === id);
+  if (projeto) {
+    if (currentProjectId !== id || ULTIMO_PROJETO_CARREGADO !== id) {
+      currentProjectId = id;
+      ULTIMO_PROJETO_CARREGADO = null;
+      SELECTED_TASK_IDS.clear();
+      salvarPreferenciaProjeto(id);
+      atualizarUrlProjeto(id);
+      if (projeto.space_id) {
+        ESPACOS_EXPANDIDOS.add(String(projeto.space_id));
+      }
+      const app = mainApp();
+      if (app) app.classList.remove('sem-projeto');
+      mostrarSecoesProjeto();
+      renderSpacesSidebar();
+      renderProjectHeader();
+      carregarProjeto();
+    }
+  } else {
+    toast('Projeto não encontrado.', true);
+  }
+}
+
+function trocarArea() {
+  currentProjectId = null;
+  ULTIMO_PROJETO_CARREGADO = null;
+  BOARD = null;
+  salvarPreferenciaProjeto(null);
+  atualizarUrlProjeto(null);
+  ESPACOS_EXPANDIDOS.clear();
+  renderSpacesSidebar();
+  renderTelaEscolhaArea();
+}
 
 function toIsoDate(d) {
   if (!d) return null;
@@ -285,6 +399,7 @@ function renderProjectHeader() {
   const p = currentProject();
   const breadcrumbs = $('topbarBreadcrumbs');
   const taskButtons = ['btnTopNewTask', 'btnListNewTask', 'btnCalendarNewTask'];
+  const trocar = $('btnTrocarArea');
   if (!p) {
     $('currentContextTitle').textContent = 'Selecione um projeto';
     breadcrumbs.textContent = '';
@@ -293,8 +408,10 @@ function renderProjectHeader() {
       const button = $(id);
       if (button) button.hidden = true;
     });
+    if (trocar) trocar.hidden = true;
     return;
   }
+  if (trocar) trocar.hidden = false;
   taskButtons.forEach(id => {
     const button = $(id);
     if (button) button.hidden = false;
@@ -536,6 +653,7 @@ async function salvarProjeto() {
     space_id: spaceIdVal ? Number(spaceIdVal) : null,
   };
 
+  let selecionadoAgora = false;
   if (EDITING_PROJECT_ID) {
     const r = await api(base() + '/projects/' + EDITING_PROJECT_ID, {
       method: 'PATCH', headers: JSONHDR, body: JSON.stringify(payload),
@@ -550,14 +668,18 @@ async function salvarProjeto() {
     });
     if (!r.ok) { toast((r.data && r.data.erro) || 'Falha ao criar projeto.', true); return; }
     PROJECTS.push(r.data);
-    currentProjectId = r.data.id;
+    selecionadoAgora = true;
     toast('Projeto criado.');
   }
 
   $('projectOverlay').hidden = true;
-  renderSpacesSidebar();
-  renderProjectHeader();
-  carregarProjeto();
+  if (selecionadoAgora) {
+    selecionarProjeto(PROJECTS[PROJECTS.length - 1].id);
+  } else {
+    renderSpacesSidebar();
+    renderProjectHeader();
+    carregarProjeto();
+  }
 }
 
 function apagarProjeto() {
@@ -569,16 +691,15 @@ function apagarProjeto() {
         toast((r.data && r.data.erro) || 'Falha ao apagar projeto.', true);
       } else {
         PROJECTS = PROJECTS.filter(p => p.id !== id);
-        currentProjectId = PROJECTS.length ? PROJECTS[0].id : null;
+        currentProjectId = null;
+        ULTIMO_PROJETO_CARREGADO = null;
+        salvarPreferenciaProjeto(null);
+        atualizarUrlProjeto(null);
         $('projectOverlay').hidden = true;
         toast('Projeto apagado.');
         renderSpacesSidebar();
         renderProjectHeader();
-        if (currentProjectId) {
-          carregarProjeto();
-        } else {
-          renderBoardVazio();
-        }
+        renderTelaEscolhaArea();
       }
     });
   }
@@ -610,9 +731,7 @@ function sincronizarPainelFiltros() {
 function filtrosStorageKey() {
   let pid = 'none';
   if (currentProjectId) pid = String(currentProjectId);
-  let slug = 'ws';
-  if (WORKSPACE && WORKSPACE.slug) slug = WORKSPACE.slug;
-  return 'parahysas:filtros:' + slug + ':' + pid;
+  return 'parahysas:filtros:' + WS + ':' + pid;
 }
 
 function salvarFiltrosLocais() {
@@ -906,9 +1025,7 @@ function abrirDestinoNotificacao(payload) {
   if (destino === 'task') {
     abrirTarefa(Number(payload.task_id));
   } else if (destino === 'project') {
-    currentProjectId = Number(payload.project_id);
-    ULTIMO_PROJETO_CARREGADO = null;
-    carregarProjeto();
+    selecionarProjeto(Number(payload.project_id));
   } else if (destino === 'team') {
     window.location.href = '/workspace/' + encodeURIComponent(WS) + '/escala';
   } else {
@@ -1769,6 +1886,59 @@ function switchView(view) {
     if (el) el.hidden = (v !== view);
   });
   renderVisaoAtual();
+}
+
+function renderCardEscolhaArea(espaco, projetos) {
+  const nome = espaco ? espaco.name : 'Geral';
+  const cor = espaco && espaco.color ? espaco.color : 'var(--dim)';
+  const icone = espaco ? { icon: espaco.icon } : { icon: 'folder' };
+  const chaveClique = projetos.length === 1 ? ' data-select-proj="' + projetos[0].id + '"' : '';
+  const classeClique = projetos.length === 1 ? ' area-picker-card-clicavel' : '';
+  let lista = '';
+  if (projetos.length) {
+    lista = projetos.map(p =>
+      '<button type="button" class="area-picker-project" data-select-proj="' + p.id + '">' +
+        '<span class="project-dot" style="background:' + esc(p.color || '#3ddbd9') + '"></span>' +
+        '<span>' + esc(p.name) + '</span>' +
+      '</button>'
+    ).join('');
+  } else {
+    lista = '<span class="area-picker-empty">Nenhum projeto nesta área.</span>';
+  }
+  return '<div class="area-picker-card' + classeClique + '"' + chaveClique + '>' +
+    '<div class="area-picker-card-head">' +
+      '<span class="area-picker-card-icon" style="color:' + esc(cor) + '">' + renderIconeEspaco(icone) + '</span>' +
+      '<span class="area-picker-card-title">' + esc(nome) + '</span>' +
+      '<span class="area-picker-card-count">' + projetos.length + '</span>' +
+    '</div>' + lista +
+  '</div>';
+}
+
+function renderTelaEscolhaArea() {
+  const picker = $('areaPicker');
+  const tela = $('view-escolha-area');
+  const grupos = agruparProjetosPorEspaco();
+  let html = '';
+  SPACES.forEach(s => {
+    html += renderCardEscolhaArea(s, grupos[String(s.id)] || []);
+  });
+  if (grupos.semEspaco.length) {
+    html += renderCardEscolhaArea(null, grupos.semEspaco);
+  }
+  if (picker) picker.innerHTML = html;
+  document.querySelectorAll('.content-area > section').forEach(section => {
+    section.hidden = section !== tela;
+  });
+  const app = mainApp();
+  if (app) app.classList.add('sem-projeto');
+  $('currentContextTitle').textContent = 'Escolha uma área';
+  const breadcrumbs = $('topbarBreadcrumbs');
+  breadcrumbs.textContent = '';
+  breadcrumbs.hidden = true;
+  const equipe = $('spaceTeamBar');
+  if (equipe) equipe.hidden = true;
+  const trocar = $('btnTrocarArea');
+  if (trocar) trocar.hidden = true;
 }
 
 function renderBoardVazio() {
@@ -3595,6 +3765,19 @@ function bindEvents() {
   if (backdrop) backdrop.addEventListener('click', fecharSidebarMobile);
   if (typeof initAppSidebarSwitch === 'function') initAppSidebarSwitch();
 
+  const areaPicker = $('areaPicker');
+  if (areaPicker) {
+    areaPicker.addEventListener('click', e => {
+      const escolhido = e.target.closest('[data-select-proj]');
+      if (escolhido) {
+        selecionarProjeto(Number(escolhido.dataset.selectProj));
+        fecharSidebarMobile();
+      }
+    });
+  }
+  const btnTrocarArea = $('btnTrocarArea');
+  if (btnTrocarArea) btnTrocarArea.addEventListener('click', trocarArea);
+
   $('btnOpenSpaceModal').addEventListener('click', openCreateSpaceModal);
   $('spaceClose').addEventListener('click', () => { $('spaceOverlay').hidden = true; });
   $('spaceCancel').addEventListener('click', () => { $('spaceOverlay').hidden = true; });
@@ -3674,14 +3857,7 @@ function bindEvents() {
       const spaceId = vazioProj.dataset.emptyAddProj ? Number(vazioProj.dataset.emptyAddProj) : null;
       openCreateProjectModal(spaceId);
     } else if (selecionar) {
-      const id = Number(selecionar.dataset.selectProj);
-      if (id !== currentProjectId) {
-        currentProjectId = id;
-        ULTIMO_PROJETO_CARREGADO = null;
-        SELECTED_TASK_IDS.clear();
-        renderSpacesSidebar();
-        carregarProjeto();
-      }
+      selecionarProjeto(Number(selecionar.dataset.selectProj));
       fecharSidebarMobile();
     } else if (alternar) {
       alternarEspacoSidebar(alternar.dataset.toggleSpace);
@@ -4273,7 +4449,7 @@ function init() {
   if (currentProjectId) {
     carregarProjeto();
   } else {
-    renderBoardVazio();
+    renderTelaEscolhaArea();
   }
 }
 
