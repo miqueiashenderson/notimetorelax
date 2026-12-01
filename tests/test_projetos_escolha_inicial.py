@@ -29,8 +29,10 @@ def test_sem_parametro_mostra_escolha_de_area(client, workspace, members):
     assert 'id="view-escolha-area"' in html
     assert 'id="areaPicker"' in html
     assert "Escolha uma área para começar" in html
-    assert 'id="btnTrocarArea"' in html
-    assert "hidden" in re.search(r'<button[^>]*id="btnTrocarArea"[^>]*>', html).group(0)
+    assert 'id="btnVerProjetos"' in html
+    assert 'id="view-escolha-projeto"' in html
+    assert 'id="projectPicker"' in html
+    assert "hidden" in re.search(r'<button[^>]*id="btnVerProjetos"[^>]*>', html).group(0)
 
 
 def test_parametro_valido_abre_projeto(client, workspace, members):
@@ -82,11 +84,16 @@ def test_selecao_e_apenas_navegacao_sem_vinculo_de_membro():
     secoes = re.search(r"function mostrarSecoesProjeto\(\) \{(.*?)\n\}", js, re.S)
     assert secoes, "mostrarSecoesProjeto() não encontrada"
     assert "$('view-escolha-area')" in secoes.group(1)
+    assert "$('view-escolha-projeto')" in secoes.group(1)
     assert "secao.hidden = (v !== VIEW)" in secoes.group(1)
 
     assert "PROJECTS[0]" not in js
     assert "function renderTelaEscolhaArea()" in js
-    assert "renderTelaEscolhaArea();" in re.search(r"function init\(\) \{(.*?)\n\}", js, re.S).group(1)
+    assert "function renderTelaEscolhaProjetos(espaco)" in js
+    assert "function telaInicial()" in js
+    assert "function areaAtual()" in js
+    assert "ver.hidden = !areaAtual();" in js
+    assert "telaInicial();" in re.search(r"function init\(\) \{(.*?)\n\}", js, re.S).group(1)
     assert "parahysas:projeto:" in js
 
 

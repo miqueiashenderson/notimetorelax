@@ -177,7 +177,9 @@ function atualizarUrlProjeto(id) {
 
 function mostrarSecoesProjeto() {
   const escolha = $('view-escolha-area');
+  const escolhaProjeto = $('view-escolha-projeto');
   if (escolha) escolha.hidden = true;
+  if (escolhaProjeto) escolhaProjeto.hidden = true;
   ['board', 'list', 'tree', 'calendar', 'backlog', 'sprints', 'metrics', 'activity'].forEach(v => {
     const secao = $('view-' + v);
     if (secao) secao.hidden = (v !== VIEW);
@@ -208,7 +210,17 @@ function selecionarProjeto(id) {
   }
 }
 
-function trocarArea() {
+function telaInicial() {
+  const area = areaDoUsuario();
+  if (area) {
+    renderTelaEscolhaProjetos(area);
+  } else {
+    renderTelaEscolhaArea();
+  }
+}
+
+function verProjetos() {
+  const area = areaAtual();
   currentProjectId = null;
   ULTIMO_PROJETO_CARREGADO = null;
   BOARD = null;
@@ -216,7 +228,12 @@ function trocarArea() {
   atualizarUrlProjeto(null);
   ESPACOS_EXPANDIDOS.clear();
   renderSpacesSidebar();
-  renderTelaEscolhaArea();
+  renderProjectHeader();
+  if (area) {
+    renderTelaEscolhaProjetos(area);
+  } else {
+    telaInicial();
+  }
 }
 
 function toIsoDate(d) {
@@ -399,7 +416,7 @@ function renderProjectHeader() {
   const p = currentProject();
   const breadcrumbs = $('topbarBreadcrumbs');
   const taskButtons = ['btnTopNewTask', 'btnListNewTask', 'btnCalendarNewTask'];
-  const trocar = $('btnTrocarArea');
+  const ver = $('btnVerProjetos');
   if (!p) {
     $('currentContextTitle').textContent = 'Selecione um projeto';
     breadcrumbs.textContent = '';
@@ -408,10 +425,10 @@ function renderProjectHeader() {
       const button = $(id);
       if (button) button.hidden = true;
     });
-    if (trocar) trocar.hidden = true;
+    if (ver) ver.hidden = true;
     return;
   }
-  if (trocar) trocar.hidden = false;
+  if (ver) ver.hidden = !areaAtual();
   taskButtons.forEach(id => {
     const button = $(id);
     if (button) button.hidden = false;
@@ -699,7 +716,7 @@ function apagarProjeto() {
         toast('Projeto apagado.');
         renderSpacesSidebar();
         renderProjectHeader();
-        renderTelaEscolhaArea();
+        telaInicial();
       }
     });
   }
@@ -1888,6 +1905,78 @@ function switchView(view) {
   renderVisaoAtual();
 }
 
+function meuMemberId() {
+  let id = null;
+  if (USER && USER.id && Array.isArray(MEMBERS)) {
+    const membro = MEMBERS.find(m => m.user_id === USER.id);
+    if (membro) id = membro.id;
+  }
+  return id;
+}
+
+function souMembroDaArea(espaco) {
+  let sou = false;
+  const meuId = meuMemberId();
+  if (espaco && meuId && Array.isArray(espaco.members)) {
+    sou = espaco.members.some(m => m.id === meuId);
+  }
+  return sou;
+}
+
+function areaDoUsuario() {
+  let area = null;
+  const meuId = meuMemberId();
+  if (meuId && Array.isArray(SPACES)) {
+    const encontrada = SPACES.find(s =>
+      Array.isArray(s.members) && s.members.some(m => m.id === meuId)
+    );
+    if (encontrada) area = encontrada;
+  }
+  return area;
+}
+
+function areaAtual() {
+  let area = areaDoUsuario();
+  if (!area) {
+    const projeto = currentProject();
+    if (projeto && projeto.space_id) area = spaceById(projeto.space_id);
+  }
+  return area;
+}
+
+async function entrarNaArea(spaceId) {
+  const botao = document.querySelector('[data-entrar-area="' + spaceId + '"]');
+  if (botao) botao.disabled = true;
+  const r = await api(base() + '/spaces/' + spaceId + '/members/eu', { method: 'POST', headers: JSONHDR });
+  if (r.ok && r.data) {
+    const espaco = SPACES.find(s => s.id === spaceId);
+    if (espaco) {
+      const membro = {
+        id: r.data.member_id,
+        name: r.data.name,
+        color: r.data.color,
+        role: r.data.role,
+        is_lead: r.data.is_lead,
+      };
+      if (!Array.isArray(espaco.members)) espaco.members = [];
+      if (!espaco.members.some(m => m.id === membro.id)) espaco.members.push(membro);
+      espaco.members_count = espaco.members.length;
+      if (!r.data.ja_era_membro) {
+        toast('Você entrou na área ' + espaco.name + '.');
+      }
+    }
+    const projetos = projetosDaArea(spaceId);
+    if (projetos.length === 1) {
+      selecionarProjeto(projetos[0].id);
+    } else if (espaco) {
+      renderTelaEscolhaProjetos(espaco);
+    }
+  } else {
+    toast((r.data && r.data.erro) || 'Não foi possível entrar na área.', true);
+    if (botao) botao.disabled = false;
+  }
+}
+
 function renderCardEscolhaArea(espaco, projetos) {
   const nome = espaco ? espaco.name : 'Geral';
   const cor = espaco && espaco.color ? espaco.color : 'var(--dim)';
@@ -1905,12 +1994,22 @@ function renderCardEscolhaArea(espaco, projetos) {
   } else {
     lista = '<span class="area-picker-empty">Nenhum projeto nesta área.</span>';
   }
+  let acao = '';
+  if (espaco && espaco.id && !areaDoUsuario()) {
+    acao = '<div class="area-picker-card-footer">' +
+      '<button type="button" class="area-picker-join" data-entrar-area="' + espaco.id + '">Entrar na área</button>' +
+    '</div>';
+  } else if (espaco && espaco.id) {
+    let aviso = 'Você está em outra área';
+    if (souMembroDaArea(espaco)) aviso = 'Você já está nesta área';
+    acao = '<div class="area-picker-card-footer"><span class="area-picker-ja">' + aviso + '</span></div>';
+  }
   return '<div class="area-picker-card' + classeClique + '"' + chaveClique + '>' +
     '<div class="area-picker-card-head">' +
       '<span class="area-picker-card-icon" style="color:' + esc(cor) + '">' + renderIconeEspaco(icone) + '</span>' +
       '<span class="area-picker-card-title">' + esc(nome) + '</span>' +
       '<span class="area-picker-card-count">' + projetos.length + '</span>' +
-    '</div>' + lista +
+    '</div>' + lista + acao +
   '</div>';
 }
 
@@ -1937,8 +2036,49 @@ function renderTelaEscolhaArea() {
   breadcrumbs.hidden = true;
   const equipe = $('spaceTeamBar');
   if (equipe) equipe.hidden = true;
-  const trocar = $('btnTrocarArea');
-  if (trocar) trocar.hidden = true;
+  const ver = $('btnVerProjetos');
+  if (ver) ver.hidden = true;
+}
+
+function projetosDaArea(spaceId) {
+  return PROJECTS.filter(p => String(p.space_id) === String(spaceId));
+}
+
+function renderCardProjetoEscolha(projeto) {
+  const cor = projeto.color || '#3ddbd9';
+  return '<div class="area-picker-card area-picker-card-clicavel" data-select-proj="' + projeto.id + '">' +
+    '<div class="area-picker-card-head">' +
+      '<span class="project-dot" style="background:' + esc(cor) + '"></span>' +
+      '<span class="area-picker-card-title">' + esc(projeto.name) + '</span>' +
+    '</div>' +
+    '<span class="area-picker-empty">Clique para abrir o projeto</span>' +
+  '</div>';
+}
+
+function renderTelaEscolhaProjetos(espaco) {
+  const picker = $('projectPicker');
+  const tela = $('view-escolha-projeto');
+  const titulo = $('escolhaProjetoTitulo');
+  const projetos = projetosDaArea(espaco.id);
+  let html = projetos.map(renderCardProjetoEscolha).join('');
+  if (!projetos.length) {
+    html = '<div class="area-picker-card"><span class="area-picker-empty">Nenhum projeto nesta área ainda.</span></div>';
+  }
+  if (picker) picker.innerHTML = html;
+  document.querySelectorAll('.content-area > section').forEach(section => {
+    section.hidden = section !== tela;
+  });
+  const app = mainApp();
+  if (app) app.classList.add('sem-projeto');
+  $('currentContextTitle').textContent = espaco.name;
+  if (titulo) titulo.textContent = 'Projetos da área ' + espaco.name;
+  const breadcrumbs = $('topbarBreadcrumbs');
+  breadcrumbs.textContent = '';
+  breadcrumbs.hidden = true;
+  const equipe = $('spaceTeamBar');
+  if (equipe) equipe.hidden = true;
+  const ver = $('btnVerProjetos');
+  if (ver) ver.hidden = true;
 }
 
 function renderBoardVazio() {
@@ -3765,18 +3905,24 @@ function bindEvents() {
   if (backdrop) backdrop.addEventListener('click', fecharSidebarMobile);
   if (typeof initAppSidebarSwitch === 'function') initAppSidebarSwitch();
 
-  const areaPicker = $('areaPicker');
-  if (areaPicker) {
-    areaPicker.addEventListener('click', e => {
+  function tratarCliquePicker(e) {
+    const entrada = e.target.closest('[data-entrar-area]');
+    if (entrada) {
+      entrarNaArea(Number(entrada.dataset.entrarArea));
+    } else {
       const escolhido = e.target.closest('[data-select-proj]');
       if (escolhido) {
         selecionarProjeto(Number(escolhido.dataset.selectProj));
         fecharSidebarMobile();
       }
-    });
+    }
   }
-  const btnTrocarArea = $('btnTrocarArea');
-  if (btnTrocarArea) btnTrocarArea.addEventListener('click', trocarArea);
+  const areaPicker = $('areaPicker');
+  if (areaPicker) areaPicker.addEventListener('click', tratarCliquePicker);
+  const projectPicker = $('projectPicker');
+  if (projectPicker) projectPicker.addEventListener('click', tratarCliquePicker);
+  const btnVerProjetos = $('btnVerProjetos');
+  if (btnVerProjetos) btnVerProjetos.addEventListener('click', verProjetos);
 
   $('btnOpenSpaceModal').addEventListener('click', openCreateSpaceModal);
   $('spaceClose').addEventListener('click', () => { $('spaceOverlay').hidden = true; });
@@ -4449,7 +4595,7 @@ function init() {
   if (currentProjectId) {
     carregarProjeto();
   } else {
-    renderTelaEscolhaArea();
+    telaInicial();
   }
 }
 

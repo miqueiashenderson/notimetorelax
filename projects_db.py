@@ -690,6 +690,78 @@ def add_space_member(
         }, None
 
 
+def entrar_espaco(space_id: int, workspace_id: int, user_id: int, actor_user_id=None):
+    """
+    Vincula o próprio usuário à área como membro comum.
+
+    O membro é resolvido pelo usuário autenticado: o cliente não informa nem
+    member_id nem papel. Um vínculo existente é devolvido sem alteração de papel.
+    """
+    if not isinstance(space_id, int) or not isinstance(user_id, int):
+        return None, "ID inválido."
+    with Session(get_engine()) as sess:
+        espaco = sess.query(Space).filter_by(
+            id=space_id, workspace_id=workspace_id, archived_at=None
+        ).first()
+        if not espaco:
+            return None, "Área não encontrada."
+        membro = sess.query(Member).filter_by(workspace_id=workspace_id, user_id=user_id).first()
+        if not membro:
+            return None, "Seu usuário ainda não está cadastrado como membro neste workspace."
+        existente = sess.query(SpaceMember).filter_by(space_id=space_id, member_id=membro.id).first()
+        if existente:
+            return {
+                "id": existente.id,
+                "space_id": space_id,
+                "member_id": membro.id,
+                "name": membro.name,
+                "color": membro.color,
+                "is_lead": existente.is_lead,
+                "role": _space_role(existente),
+                "ja_era_membro": True,
+            }, None
+        outra_area = (
+            sess.query(Space)
+            .join(SpaceMember, SpaceMember.space_id == Space.id)
+            .filter(
+                SpaceMember.member_id == membro.id,
+                Space.workspace_id == workspace_id,
+                Space.archived_at.is_(None),
+                Space.id != space_id,
+            )
+            .first()
+        )
+        if outra_area:
+            return None, "Você já está cadastrado na área " + (outra_area.name or "") + "."
+        projeto_ids = [
+            p.id for p in sess.query(Project.id)
+            .filter_by(space_id=space_id, workspace_id=workspace_id)
+            .all()
+        ]
+        vinculo = SpaceMember(space_id=space_id, member_id=membro.id, is_lead=False, role="member")
+        sess.add(vinculo)
+        for pid in projeto_ids:
+            ja = sess.query(ProjectMember).filter_by(project_id=pid, member_id=membro.id).first()
+            if not ja:
+                sess.add(ProjectMember(project_id=pid, member_id=membro.id, role="member", is_relevant=True))
+        _registrar_atividade(
+            sess, workspace_id, None, actor_user_id, "space", space_id,
+            "space.self_joined", {"member_id": membro.id, "name": membro.name},
+        )
+        sess.commit()
+        sess.refresh(vinculo)
+        return {
+            "id": vinculo.id,
+            "space_id": space_id,
+            "member_id": membro.id,
+            "name": membro.name,
+            "color": membro.color,
+            "is_lead": vinculo.is_lead,
+            "role": _space_role(vinculo),
+            "ja_era_membro": False,
+        }, None
+
+
 def get_space_member_emails(space_id: int, workspace_id: int) -> list[str]:
     """
     Retorna lista de google_email dos membros da área que possuem conta vinculada (User).

@@ -303,6 +303,10 @@
   .area-picker-project:hover{border-color:var(--cyan);color:var(--cyan);}
   .area-picker-project span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
   .area-picker-empty{display:block;font-size:12px;line-height:1.5;color:var(--dim);}
+  .area-picker-card-footer{margin-top:12px;padding-top:10px;border-top:1px solid var(--line);}
+  .area-picker-join{width:100%;padding:8px 10px;border:1px solid var(--cyan);border-radius:6px;background:transparent;color:var(--cyan);font:600 12px var(--sans);cursor:pointer;transition:background .12s ease,color .12s ease;}
+  .area-picker-join:hover:not(:disabled){background:var(--cyan);color:var(--bg);}
+  .area-picker-ja{display:block;padding:8px 10px;border:1px dashed var(--line);border-radius:6px;color:var(--dim);font:500 12px var(--sans);text-align:center;}
   @media (max-width:768px){.area-picker{grid-template-columns:1fr;}}
 
   /* Kanban Board */
@@ -681,7 +685,7 @@
           <div class="breadcrumbs" id="topbarBreadcrumbs">Área > Projeto</div>
           <div class="project-title-row">
             <h1 id="currentContextTitle">Projeto</h1>
-            <button class="project-actions-btn" id="btnTrocarArea" type="button" title="Escolher outra área" hidden>Trocar área</button>
+            <button class="project-actions-btn" id="btnVerProjetos" type="button" title="Ver projetos da área" hidden>Ver projetos</button>
             {% if is_admin %}
             <button class="project-actions-btn" id="btnNewProject" title="Criar novo projeto">+ Novo projeto</button>
             {% endif %}
@@ -792,6 +796,15 @@
           </div>
         </div>
         <div class="area-picker" id="areaPicker"></div>
+      </section>
+      <section id="view-escolha-projeto" hidden>
+        <div class="view-head">
+          <div>
+            <h2 id="escolhaProjetoTitulo">Projetos da área</h2>
+            <p class="view-sub">Escolha um projeto para abrir o quadro.</p>
+          </div>
+        </div>
+        <div class="area-picker" id="projectPicker"></div>
       </section>
       <section id="view-board">
         <div class="view-head">

@@ -1979,6 +1979,20 @@ async def api_add_space_member(request: Request, slug: str, space_id: int):
     return JSONResponse(res)
 
 
+@app.post("/api/workspace/{slug}/spaces/{space_id}/members/eu")
+async def api_entrar_espaco(request: Request, slug: str, space_id: int):
+    ws, err = _load_authed_ws(request, slug)
+    if err:
+        return err
+    user_id = _current_user_id(request)
+    if not user_id:
+        return JSONResponse({"erro": "Faça login com Google para entrar na área."}, status_code=401)
+    res, erro = projects_db.entrar_espaco(space_id, ws.id, user_id, actor_user_id=user_id)
+    if erro:
+        return JSONResponse({"erro": erro}, status_code=400)
+    return JSONResponse(res)
+
+
 @app.delete("/api/workspace/{slug}/spaces/{space_id}/members/{member_id}")
 async def api_remove_space_member(request: Request, slug: str, space_id: int, member_id: int):
     ws, err = _load_authed_ws(request, slug)
